@@ -1,0 +1,46 @@
+# 목(mock) 백엔드 전체 관통 실행 — 외부 모델·가중치·데이터 없이
+# 스테이지 체이닝·레지스트리·선별·정체성·보고서 계약을 검증한다.
+# 합성 프레임은 scripts/run_pipeline.py --make-synthetic 로 생성(120프레임).
+# 모든 목 실행은 state.json과 report.md에 mock 으로 명시된다.
+#
+# synthetic-a: 병변 1개를 두 차례 관찰(프레임 10 / 105 — 간격 95 > track_gap 15
+#   → 추적 단절 → track 2개). 목 위상은 후반이 전반 노드를 미러 재방문시키고,
+#   목 임베딩은 노드별 시드 → 같은 노드의 두 track은 자동 통합되어야 한다.
+#   → "재관찰 → 지속 병변 객체" 경로의 전 과정 exercised.
+# synthetic-b: 단일 관찰(대조 — 통합 없음).
+
+name: kci_4video_mock
+description: 목 관통 실행(계약 검증) — 논문 결과로 사용 불가
+
+frames:
+  stride: 1
+
+topology:
+  backend: mock            # span 40프레임 순차 노드 + 후반 미러 재방문(퇴화 위상지도)
+
+lesion:
+  backend: mock            # 프롬프트 박스 보간 퇴화 트래커 (track_gap 15)
+  prompt_interval: 10
+
+geometry:
+  backend: mock            # 시드 고정 랜덤 pointmap(.ply)
+
+embedding:
+  backend: mock            # 노드 시드 결정론 정규화 임베딩
+
+videos:
+  - video_id: synthetic-a
+    dataset: synthetic
+    role: t2
+    path: synthetic/synthetic-a
+    prompt_source: operator_box
+    operator_prompts:
+      - {frame_idx: 10, box: [0.30, 0.35, 0.55, 0.60]}
+      - {frame_idx: 105, box: [0.42, 0.30, 0.66, 0.55]}
+  - video_id: synthetic-b
+    dataset: synthetic
+    role: t2
+    path: synthetic/synthetic-b
+    prompt_source: operator_box
+    operator_prompts:
+      - {frame_idx: 20, box: [0.35, 0.40, 0.60, 0.65]}

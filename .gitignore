@@ -1,0 +1,8 @@
+# 향후 git 도입 시를 대비한 무시 목록 (현재 작업디렉터리는 git 아님)
+runs/
+externals/
+data/
+weights/
+__pycache__/
+*.pyc
+.pytest_cache/

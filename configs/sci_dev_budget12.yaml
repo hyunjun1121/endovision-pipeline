@@ -1,0 +1,10 @@
+# SCI dev 변형(예산 그리드 budget_total=12 — 트레이드오프 곡선 점) — sci_dev_t1.yaml(cecum 단독 시드) 파생(#44).
+# 실행: seed_run --src runs/sci-dev-t1-001 --config configs/sci_dev_budget12.yaml #        --stages s00_frames,s01_topology,s02_lesion 후 s03/s06/s07 재실행.
+
+include: sci_dev_t1.yaml   # cecum 시드 계승(#44 — realcolon B0 엔진 통과 차단)
+
+name: sci_dev_budget12
+description: SCI dev 예산 그리드 budget_total=12 — 트레이드오프 곡선 점 — sci_dev 분할 재사용(s03/s07 변형 재실행용)
+
+selection:
+  budget_total: 12

@@ -1,0 +1,56 @@
+# KCI 논문용 — 공개 4영상 파일럿
+# SCI 실험 코드(configs/)와 동일한 파이프라인을 소규모로 실행한다.
+# 실험 규모만 다를 뿐 stage/레지스트리 계약은 SCI 실험과 완전히 동일.
+#
+# 4슬롯 전부 확정 완료: t1 2슬롯(2026-08-24 접촉면·GT 유효비 판독) +
+# t2 2슬롯(2026-08-25 #31 video_info/lesion_info 메타 기반 위임 선정 —
+# 오픈 전환 확인 후 직접 다운로드·배치 완료).
+
+name: kci_4video
+description: KCI 파일럿 — C3VDv2 2(t1 평가) + REAL-Colon 2(t2) (구현계획 §9)
+
+# t1 2슬롯 확정(2026-08-24, 후보 5개 접촉면·GT 유효비 판독): 모두 C3VDv2.
+# v1 cecum_t1_a(276F)는 depth 인코딩 단위 미검증(median 23344)이므로 예비.
+# 대안: c2_rectum_t3_v3(333F, 유효비 0.99). sigmoid_v3은 스모크·개발용 유지.
+
+videos:
+  - video_id: c3vdv2-cecum
+    dataset: c3vdv2
+    role: t1                        # GT depth·pose → 국소 3D 정량 기준점
+    path: c3vdv2/c1_cecum_t1_v2      # 423F · depth 유효비 1.00 · 접촉면 양호 (path 는 data_root 상대 — 데이터셋 세그먼트 포함)
+    # 병변: 백황색 융기성 결절 — #19 시트·크롭 판독(server/out/19_t1_frames/operator_boxes_verdict.json)
+    # frame_idx = 자연정렬 파일순번(manifest scan_frames_dir), box = 정규화 XYXY [0,1]
+    operator_prompts:
+      - {frame_idx: 384, box: [0.4296, 0.5000, 0.5333, 0.6204]}   # 0384_color.png 중앙 근거리
+      - {frame_idx: 422, box: [0.6815, 0.7222, 0.7645, 0.8426]}   # 0422_color.png 우하단 원거리(통과 후)
+    prompt_source: operator_box     # C3VD엔 프레임 박스 GT가 없어 운영자 박스 사용(기록됨)
+
+  - video_id: c3vdv2-transverse
+    dataset: c3vdv2
+    role: t1                        # 비강체(변형 강조) 조건 관찰
+    path: c3vdv2/c2_transverse1_t4_v3  # 382F · depth 유효비 0.97 · 접촉면 양호
+    # 병변: 백황색 미융기 플라크 — 전 구간 중앙 우측 지속(#19 판독, 반사·거품 감별 완료)
+    operator_prompts:
+      - {frame_idx: 0, box: [0.5778, 0.4167, 0.6963, 0.5556]}    # 0000_color.png 첫 프레임
+      - {frame_idx: 381, box: [0.5926, 0.4259, 0.7111, 0.5741]}  # 0381_color.png 마지막 프레임
+    prompt_source: operator_box
+
+  - video_id: realcolon-1
+    dataset: realcolon
+    role: t2                        # 실제 전체 검사: 위상·track·재관찰 통합
+    path: realcolon/001-004         # 45663F · bbps 9.0 · AD 2(transverse 6mm·caecum 4mm) · Olympus
+                                    # XML size 1352×1080(검사별 상이 — #35 실물 판독) · 병변 GT uid 2개
+    stride: 2                       # t2 전체 검사 사전등록 간격(default.yaml 주석 계승) —
+                                    #   t1 은 stride 1 유지(기존 결과 좌표계 불변)
+    prompt_source: gt_boxes         # VOC XML 프레임 박스 — 세그먼트별 SAM 2 객체(#35)
+
+  - video_id: realcolon-2
+    dataset: realcolon
+    role: t2
+    path: realcolon/002-008         # 33216F · bbps 9.0 · AD1+HP2(ascending·rectum) · Fujifilm
+                                    # XML size 1248×959 · 병변 GT uid 3개(재관찰 갭 1525F 포함)
+    stride: 2
+    prompt_source: gt_boxes
+
+# REAL-Colon 승인 전 목 모듈 개발/검증용 (레지스트리·계약 전체 검증)
+# python scripts/run_pipeline.py --config configs/kci_4video_mock.yaml

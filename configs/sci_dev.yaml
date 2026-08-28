@@ -1,0 +1,60 @@
+# SCI dev 분할(#41 사전등록 · #43 결과·#44 갱신) — 임계·가중치 동결 전용.
+# 시험 영상 일절 미포함.
+#
+# 구성 원칙(sci/readme.md §3 · #40·#43 반영):
+#   - T1 dev = cecum 계열. 시험 3족(sigmoid·transverse·rectum)과 장기 분리 —
+#     v2 c1_cecum_t1_v2 + v1 cecum_t1_a(#43 계약 배치 완료: color 276 ·
+#     depth 276 · pose 276행 프레임 정합, 쉼표 16값 4×4 — v2와 동일 형식).
+#   - T2 dev = realcolon 001-004 · 002-008(KCI dev 계승 — 원본 시청·프롬프트
+#     검증이 끝난 검사. 재선정하지 않는다: dev 목록도 사전등록 대상).
+#   - identity 임계는 이 run 의 merge_candidates 를
+#     scripts/analyze_identity_queue.py 오프라인 그리드(#36 패턴)로 동결 →
+#     sci_test.yaml 에 반영. 이 파일의 0.75 은 기본값(동결 전)이며
+#     주장에 쓰지 않는다.
+# 변형(B0/B1/B2·예산 그리드)은 sci_dev_t1.yaml(cecum 단독 시드)에서 파생 —
+#   realcolon(수만 프레임)이 B0(mode=all) 엔진 통과에 들어가는 사고를
+#   구조적으로 차단한다(seed 가드는 videos 집합 일치를 요구).
+#
+# cecum 프롬프트(#43 콘택트시트 판독 · 2026-08-27 사용자 확정):
+#   기존 384/422(KCI #19 판독 계승)는 #43 시트 재판독에서 병변 미가시
+#   프레임으로 확인돼 268/345(중반 명확 시점 3컷 중 양단)로 교체.
+#   s02 마스크 면적·가시구간(#44 산출)으로 재검증한다.
+
+name: sci_dev
+description: SCI dev — cecum(v2+v1)+realcolon 2검사. 임계 동결 전용(시험 미포함)
+
+topology:
+  colonmapper:
+    localization:
+      enabled: true       # KCI #37b 확정 국면(entry_tp050) 계승 — dev 재검증 대상
+
+videos:
+  - video_id: c3vdv2-cecum
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c1_cecum_t1_v2      # 423F · depth 유효비 1.00 · 접촉면 양호
+    operator_prompts:
+      - {frame_idx: 268, box: [0.5500, 0.5500, 0.9200, 0.8800]}   # #43 시트 판독(사용자 확정)
+      - {frame_idx: 345, box: [0.5000, 0.3000, 0.9000, 0.8000]}   # 384/422(병변 미가시) 교체
+    prompt_source: operator_box
+
+  - video_id: c3vd-cecum-v1
+    dataset: c3vd
+    role: t1
+    path: c3vd/cecum_t1_a            # 276F · #43 배치(color 루트·depth/ 하위·pose 보존)
+    operator_prompts: []             # v1 콘택트시트(#44 산출) 판독 전 — s01/s06(topology·GT depth) 전용
+    prompt_source: operator_box
+
+  - video_id: realcolon-1
+    dataset: realcolon
+    role: t2
+    path: realcolon/001-004         # 45663F · bbps 9.0 · 병변 GT uid 2개 · Olympus
+    stride: 2
+    prompt_source: gt_boxes
+
+  - video_id: realcolon-2
+    dataset: realcolon
+    role: t2
+    path: realcolon/002-008         # 33216F · bbps 9.0 · 병변 GT uid 3개 · Fujifilm
+    stride: 2
+    prompt_source: gt_boxes

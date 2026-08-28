@@ -1,0 +1,114 @@
+# 기본 설정 — 모든 실험 config의 부모 (실험 config는 이 값을 덮어씀)
+# 주의: 임계값·가중치는 dev 분할에서만 설정하고 config에 동결한다(구현계획 §4).
+# "잠정치" 표기 값은 dev 동결 전 기본값이며, run 스냅샷에 그대로 기록된다.
+
+name: default
+seed: 2026
+
+paths:
+  data_root: data          # 데이터셋 루트 (c3vd/, c3vdv2/, realcolon/)
+  weights_root: weights    # 사전학습 가중치 루트
+  externals_root: externals
+  runs_root: runs
+
+frames:
+  stride: 1                # 프레임 전개 간격 (REAL-Colon 전체 검사는 2로 사전등록 가능)
+  max_side: 0              # 0 = 원본 해상도 유지, >0 이면 긴변 리사이즈
+  jpeg_quality: 95
+
+topology:
+  backend: colonmapper     # colonmapper | mock | none
+  colonmapper:
+    ckpt: weights/colonmapper/resnet50conv4_netvlad_0_0_640_hard_resize_layer2/best_model.pth   # README 공식 모델(#32 확보본 판독)
+    # 어댑터는 라이브러리를 인프로세스로 임포트 → 의존성(torch·kornia·matplotlib)이
+    # 실행 env에 있어야 함. 충돌 시에만 서브프로세스 전용 env 전환(그때 이 키 사용).
+    python: ""
+    args: []               # 추가 인자
+    # 재방문 sweep(#37)·최종 실행(#38)용 오버라이드 — 미지정 시 내부 기본값
+    # (mapping_vg.py C3VD 분기와 동일 → kci-4v-s03-001 재현성 유지).
+    # conf:                  # topological_mapping conf 키
+    #   max_skipped: 10
+    #   radius_bayesian: 2
+    #   matching_node: half
+    # verification:          # SuperPoint/SuperGlue 검증 키(부분 병합)
+    #   resize: [675, 506]
+    #   superglue:
+    #     match_threshold: 0.2
+    # localization:            # 로컬라이제이션 국면(#37b 확정 entry_tp050) — 기본 비활성
+    #   enabled: true          # s01 이 매핑 후 이 국면 실행(재방문 검출 담당)
+    #   threshold_probability: 0.5   # 베이지안 집계 확률 게이트(저자 기본)
+    #   likelihood_threshold: 0.5    # topk 원시 유사도 게이트
+    #   multiple: 2                   # 프레임 서브샘플 주기
+    #   revisit_gap: 150             # 재방문 판정 갭(레지스트리 프레임 ≈ 원본 300·10초)
+    #   entry_boundary: median       # entry 절단 위치 정책(현재 median 만 구현)
+
+lesion:
+  backend: sam2            # sam2 | mock
+  prompt_interval: 60      # GT 박스 재프롬프트 주기(원본 프레임) — SAM 2 궤적 안정화용
+  gt_gap_tolerance: 15     # REAL-Colon GT 어노테이션 세그먼트 분할 공백 허용(원본 프레임) —
+                           #   이웃 프레임 결측은 같은 관찰, 초과 공백은 새 관찰(재관찰 후보)
+  sam2:
+    variant: large         # sam2.1 hiera 크기
+    ckpt: weights/sam2/sam2.1_hiera_large.pt
+    extend_frames: 90      # 세그먼트 마지막 어노테이션 이후 추가 전파 프레임(전개 좌표) —
+                           #   GT는 보수적 가시 경계이므로 추적 여유. t1(마지막 프롬프트가
+                           #   영상 끝)에는 결과 무변화
+
+geometry:
+  backend: endo3r          # endo3r | vggt | mock  (엔진 교체 = B2 ablation)
+  endo3r:
+    ckpt: weights/endo3r/endo3r.pth   # Drive id 11hbBHEqBWes4oK2e8OeNi2RM-QtzhKE0
+    python: ""             # Endo3R 전용 conda env python (비우면 시스템 python)
+    resolution: 224        # demo.py --resolution
+    chunk: 0               # >0 이면 프레임 수 초과 시 청크 실행(B0 전체 처리 OOM 방어)
+    # DUSt3R_ViTLarge_BaseDecoder_512_dpt.pth: 서버 스크립트 #4가 weights/dust3r/
+    # 에 확보 후 externals/Endo3R/checkpoints/에 심링크(레포 규약, dust3r/model.py:552)
+  vggt:
+    ckpt: weights/vggt/model.pt   # HF facebook/VGGT-1B 실측 파일명(2026-08-23 #3 404 정정)
+    resolution: 448        # 제곱 리사이즈(14의 배수 — DINOv2 패치). B2 운영 해상도(#17)
+    chunk: 0               # 청크 배치 상한(B0 전체 처리 시에만 의미)
+
+embedding:
+  backend: endofm          # endofm | mock  (DINOv2는 SCI ablation)
+  endofm:
+    ckpt: weights/endofm/endofm.pth
+
+selection:                 # [기여 2] 병변 중심 선별·예산 — 잠정치, dev 동결 대상
+  mode: greedy             # greedy(제안) | uniform(B1 균등 샘플링) | all(B0 전체)
+  min_keyframes: 3         # track별 하한 (국소 3D 최소 관측 수)
+  per_track_cap: 12        # track별 상한
+  min_sep_frames: 15       # 선택 keyframe 간 최소 프레임 간격(다양성 제약)
+  feature_refs:            # 특징값 [0,1] 정규화 기준점
+    sharp_ref: 500.0       # 라플라시안 분산 기준
+    area_ref: 0.01         # 마스크 면적비 기준
+    disp_ref: 0.30         # 임베딩 코사인거리 기준
+  weights:
+    sharpness: 1.0
+    disparity: 1.0
+    visibility: 1.0
+    occlusion: -1.0
+    specular: -1.0
+
+identity:                  # [기여 1] 위상 인지 병변 정체성 — 잠정치, dev 동결 대상
+  weights:
+    appearance: 0.5
+    node: 0.3
+    temporal: 0.2
+  thresholds:
+    auto_merge: 0.75       # 이상 자동 통합
+    reject: 0.35           # 미만 기각, 사이는 의료진 확인 대기열
+  revisit_phase_separation: 0.25   # 재관찰 쌍의 최소 위상(phase) 거리
+
+report:
+  tiers: [t1, t2, t3]
+
+eval:                      # T1 국소 3D 정량(스모크 5차 #14 로직의 stages/ 편입)
+  frames_per_video: 32     # 비디오별 평가 프레임 수(linspace — 스모크 프로토콜 계승)
+  min_valid_px: 100        # GT 유효화소 하한 (mask gt>1e-6)
+  # s07 병변 구간 3D(SCI) — 프레임별 마스크 점군 RMSE·구간 Chamfer·상대자세
+  lesion_min_px: 50        # 병변 픽셀 하한(미만 프레임은 그 관측 제외)
+  interval_max_points: 50000   # 구간 점군 상한(균등 서브샘플)
+  chamfer_sample: 4000     # Chamfer 계산 표본 수(블록 최근접거리)
+  pose_datasets: [c3vdv2]  # GT pose 행=프레임번호 매핑이 검증된 데이터셋(v1은 #41 계약 후)
+
+videos: []                 # 실험 config가 지정

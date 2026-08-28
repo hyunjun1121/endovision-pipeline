@@ -1,0 +1,26 @@
+# SCI dev T1 시드(#44) — 변형(B0/B1/B2·예산 그리드) 파생용 cecum 단독 base.
+#
+# 왜 별도 파일인가: 변형 run 은 seed_run 가드상 소스 run 과 videos 집합이
+# 같아야 한다. sci_dev.yaml(realcolon 포함)을 그대로 시드 소스로 쓰면
+# B0(mode=all)이 realcolon 수만 프레임을 엔진에 통과시킨다. cecum(v2)만
+# 담은 이 run 을 시드로 삼아 구조적으로 차단한다(#44 설계).
+# 프롬프트·로컬라이제이션은 sci_dev.yaml 의 cecum 항목과 동일값 유지 —
+# 어긋나면 변형이 '다른 영상'을 평가하게 되므로 test_sci_configs 가 검증.
+
+name: sci_dev_t1
+description: SCI dev T1 시드 — cecum(v2) 단독. 변형(B0/B1/B2·예산) 파생 base(#44)
+
+topology:
+  colonmapper:
+    localization:
+      enabled: true       # sci_dev.yaml 과 동일(변형 간 국면 동일성)
+
+videos:
+  - video_id: c3vdv2-cecum
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c1_cecum_t1_v2
+    operator_prompts:
+      - {frame_idx: 268, box: [0.5500, 0.5500, 0.9200, 0.8800]}   # sci_dev.yaml 과 동일(#43 확정)
+      - {frame_idx: 345, box: [0.5000, 0.3000, 0.9000, 0.8000]}
+    prompt_source: operator_box

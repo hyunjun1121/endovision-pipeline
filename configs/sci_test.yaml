@@ -1,0 +1,71 @@
+# SCI 시험 분할(#41 사전등록 — 1회 평가, #40 선정표와 정합).
+#
+# 시험 목록(공개 시점 = 이 커밋): T1 = sigmoid1_t1 · transverse1_t4 ·
+# rectum_t3(v2 미러 3족 — dev cecum 계열과 무겹침). T2 = #40 사전등록 규칙
+# 선정 realcolon 8검사. KCI 에서 transverse 를 관찰한 사실은 임계 동결
+# 데이터가 아니므로(임계는 #42 dev 분할에서만 동결) 오염 아님 — 논문에 명시.
+#
+# ⚠ 실행 전 확인 1건:
+#   1) identity.thresholds — #44 dev 분석(analyze_identity_queue)으로 동결된
+#      값을 아래에 반영 후 커밋(동결 기록)하고 실행한다(아래 0.75 은 자리표시자).
+#   → 해소(2026-08-28 동결). 재조정은 dev 재분석에서만, 시험 재실행 없이 불가.
+# sigmoid·rectum operator_prompts 은 #43 콘택트시트 판독으로 확정(2026-08-27
+# 사용자 확인): sigmoid 병변 7/12 샘플프레임 지속(278·306 하단 고정관측),
+# rectum 병변 30–90 국소 구간(30·60 박스 동일 — 가장 선명 2컷).
+
+name: sci_test
+description: SCI 시험(1회) — T1 v2 3족 + realcolon 사전등록 8검사(#40 selection_table)
+
+topology:
+  colonmapper:
+    localization:
+      enabled: true
+
+identity:
+  thresholds:
+    # 동결 기록(#44 dev 실측 — runs/sci-dev-001 merge_candidates 오프라인 그리드,
+    # analyze_identity_queue: 쌍 231 · same_gt 106 · diff_gt 125).
+    # auto_merge 0.5 = pairwise precision 1.0(혼합 클러스터 0) 유지 하한.
+    # same_gt recall 0.189(default 0.75 는 0.009). 0.45 에서 정밀도 0.984 로
+    # 하락(혼합 1), 0.40 붕괴(0.617) — 자동 통합은 정밀도 우선으로 0.5 동결.
+    # reject 는 기본값 0.35 유지(그리드 전 구간 reject 16건 불변).
+    auto_merge: 0.5    # 동결(#44 그리드 실측) — 변경은 dev 재분석 → 본 파일·논문 병기
+
+videos:
+  - video_id: c3vdv2-sigmoid
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c1_sigmoid1_t1_v3
+    operator_prompts:
+      - {frame_idx: 278, box: [0.4800, 0.6500, 0.8800, 1.0000]}   # #43 시트 판독(사용자 확정)
+      - {frame_idx: 306, box: [0.4500, 0.6500, 0.9200, 1.0000]}   # 최종 프레임 근접·선명
+    prompt_source: operator_box
+
+  - video_id: c3vdv2-transverse
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c2_transverse1_t4_v3  # 382F · depth 유효비 0.97
+    operator_prompts:
+      - {frame_idx: 0, box: [0.5778, 0.4167, 0.6963, 0.5556]}    # #19 판독
+      - {frame_idx: 381, box: [0.5926, 0.4259, 0.7111, 0.5741]}
+    prompt_source: operator_box
+
+  - video_id: c3vdv2-rectum
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c2_rectum_t3_v3
+    operator_prompts:
+      - {frame_idx: 30, box: [0.2700, 0.2200, 0.6300, 0.6800]}    # #43 시트 판독(사용자 확정)
+      - {frame_idx: 60, box: [0.2700, 0.2200, 0.6300, 0.6800]}    # 병변 국소 구간 30–90의 선명 2컷
+    prompt_source: operator_box
+
+  # realcolon 시험 8검사 — #40 사전등록 규칙 선정(bbps≥8·앵커·브랜드 스왑).
+  # 프레임수는 video_info.csv 정합값(validation_report.json).
+  - {video_id: realcolon-t-001-006, dataset: realcolon, role: t2, path: realcolon/001-006, stride: 2, prompt_source: gt_boxes}  # 49901F Olympus 앵커7
+  - {video_id: realcolon-t-001-007, dataset: realcolon, role: t2, path: realcolon/001-007, stride: 2, prompt_source: gt_boxes}  # 39580F Olympus 앵커6
+  - {video_id: realcolon-t-002-003, dataset: realcolon, role: t2, path: realcolon/002-003, stride: 2, prompt_source: gt_boxes}  # 48091F Olympus 앵커9
+  - {video_id: realcolon-t-002-007, dataset: realcolon, role: t2, path: realcolon/002-007, stride: 2, prompt_source: gt_boxes}  # 50299F Olympus 앵커6
+  - {video_id: realcolon-t-002-009, dataset: realcolon, role: t2, path: realcolon/002-009, stride: 2, prompt_source: gt_boxes}  # 29853F Fujifilm 앵커5
+  - {video_id: realcolon-t-002-011, dataset: realcolon, role: t2, path: realcolon/002-011, stride: 2, prompt_source: gt_boxes}  # 38474F Fujifilm 앵커5
+  - {video_id: realcolon-t-003-013, dataset: realcolon, role: t2, path: realcolon/003-013, stride: 2, prompt_source: gt_boxes}  # 73670F Olympus 앵커6
+  - {video_id: realcolon-t-004-014, dataset: realcolon, role: t2, path: realcolon/004-014, stride: 2, prompt_source: gt_boxes}  # 36869F Olympus 앵커4

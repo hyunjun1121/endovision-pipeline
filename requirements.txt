@@ -1,0 +1,23 @@
+# 핵심 의존성 (목 모드·단위 테스트는 아래 5개만으로 동작)
+numpy>=1.26
+opencv-python-headless>=4.9   # 서버 헤드리스 호환(libGL 불필요, 기능 동일)
+PyYAML>=6.0
+Pillow>=10.0
+tqdm>=4.66
+
+# ── 실제 백엔드(GPU 머신) 전용 — 서버 확정 스택(2026-08-23, #2 스크립트 설치) ──
+# 서버: Ubuntu 22.04.5 · python 3.10.12 · 4× RTX 8000(48GB, sm_75) · driver 580
+# 선정: numpy 2.x 호환 + SAM 2(torch>=2.3.1) + VGGT 공식 환경 일치 + sm_75 cu121 휠 포함
+#   (구후보 torch 2.1.2는 numpy 1 강제·SAM 2 요구 미달로 폐기)
+# torch==2.4.1+cu121 torchvision==0.19.1+cu121  --index-url https://download.pytorch.org/whl/cu121
+# kornia==0.7.3 matplotlib scipy easydict       (ColonMapper 인프로세스 + 외부 레포 공통)
+# scikit-learn faiss-cpu googledrivedownloader==0.4 timm==0.9.12 transformers==4.37.2
+#                                              (#33 — vg_networks·topological module-level import,
+#                                               저자 env 준용. gdd 는 1.1.0 부터 모듈명이
+#                                               googledrivedownloader 로 바뀌어 0.4 고정 필수 — #34)
+# torch-scatter -f https://data.pyg.org/whl/torch-2.4.1+cu121.html   (Endo3R 의존 — 위크1)
+# einops>=0.7                                                        (Endo3R/VGGT 의존)
+#
+# ── 외부 레포 각자의 requirements는 externals/<name>/ 내 것을 추가 설치 ──
+# (scripts/setup_externals.py 가 안내. 외부 레포 무수정 원칙으로 env는 공유하되
+#  충돌 시 ColonMapper만 전용 conda env로 분리 — config.topology.colonmapper.python)

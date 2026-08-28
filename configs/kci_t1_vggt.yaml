@@ -1,0 +1,35 @@
+# B2 ablation — VGGT 대조군 T1 정량(#17 → #18 수정 재정량).
+# Endo3R run(kci-t1-eval-002, #16)과 동일 프로토콜(linspace 32F·프레임별
+# 중앙값 스케일 정렬)로 같은 t1 2슬롯을 평가해 엔진 간 비교를 만든다.
+# 실행: python scripts/run_pipeline.py --config configs/kci_t1_vggt.yaml \
+#         --exp-id kci-t1-eval-vggt-002 --stages 6
+# (#17 kci-t1-eval-vggt-001 은 depth 채널-라스트 (S,448,1) 사고로 무효 —
+#  어댑터 _to_depth_maps 수정 후 신규 exp-id 로 재정량, 서버 스크립트 #18.)
+#
+# 해상도 주석: Endo3R 는 학습 해상도 224(demo.py 규약), VGGT 는 설계점 ~518.
+# B2 는 "배포 시점 각 엔진의 운영 해상도" 비교 — 448(=14×32, DINOv2 패치
+# 정합)은 49GB GPU·타 작업 병용을 고려한 안전값. stats["resolution"] 에 기록.
+
+name: kci_t1_vggt
+description: B2 ablation — VGGT T1 정량(Endo3R #16 결과와 동일 프로토콜 비교)
+
+geometry:
+  backend: vggt
+  vggt:
+    ckpt: weights/vggt/model.pt   # HF facebook/VGGT-1B(4.7GB, #04 확보)
+    resolution: 448
+
+videos:
+  - video_id: c3vdv2-cecum
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c1_cecum_t1_v2      # #16 Endo3R run 과 동일 슬롯 (path 는 data_root 상대)
+    prompt_source: none              # s06 평가는 프롬프트 무관
+    operator_prompts: []
+
+  - video_id: c3vdv2-transverse
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c2_transverse1_t4_v3
+    prompt_source: none
+    operator_prompts: []

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "colonmapper",
+    "url": "https://github.com/jmorlana/ColonMapper",
+    "ref": "main",
+    "license": "AGPL-3.0",
+    "verified": "clone",
+    "purpose": "전역 위상지도 (mapping_vg.py — 영상만 입력, submap 불필요)",
+    "required": true,
+    "commit_seen_2026-08-23": "3e2dedfb420bc577aa1f9f4f7688e6cebd280d5c"
+  },
+  {
+    "name": "sam2",
+    "url": "https://github.com/facebookresearch/sam2",
+    "ref": "main",
+    "license": "Apache-2.0",
+    "verified": "web",
+    "purpose": "병변 masklet (video predictor, 박스 프롬프트)",
+    "required": true,
+    "commit_seen_2026-08-23": "2b90b9f5ceec907a1c18123530e92e794ad901a4"
+  },
+  {
+    "name": "Endo3R",
+    "url": "https://github.com/wrld/Endo3R",
+    "ref": "main",
+    "license": "MIT",
+    "verified": "web",
+    "purpose": "국소 기하 엔진 (깊이+pose+pointmap 온라인, scale-consistent)",
+    "required": true,
+    "commit_seen_2026-08-23": "8145c8e5535d2111974561e7d1cc06f1d008fe5e"
+  },
+  {
+    "name": "Endo-FM",
+    "url": "https://github.com/med-air/Endo-FM",
+    "ref": "main",
+    "license": "Apache-2.0",
+    "verified": "web",
+    "purpose": "재식별 임베딩 (ColonMapper 계열과 동일 특징 계열)",
+    "required": true,
+    "commit_seen_2026-08-23": "206427ebfb77a937ef0cd60370331bcedd74e5a2"
+  },
+  {
+    "name": "vggt",
+    "url": "https://github.com/facebookresearch/vggt",
+    "ref": "main",
+    "license": "코드 VGG License / 가중치 CC BY-NC",
+    "verified": "web",
+    "purpose": "엔진 대조 B2 ablation (N뷰 일괄 처리)",
+    "required": false,
+    "commit_seen_2026-08-23": "a288dd0f14786c93483e45524328726ab7b1b4ce"
+  }
+]
