@@ -112,6 +112,22 @@ is downloaded, not redistributed, by `scripts/setup_externals.py`.
 
 ## Citation
 
-A DOI-archived release of this repository is available on Zenodo. If you use
-this code, please cite both the associated article and the Zenodo release of
-the version you used.
+DOI-archived releases of this repository are available on Zenodo:
+
+- v1.0.0 release: [10.5281/zenodo.22136766](https://doi.org/10.5281/zenodo.22136766)
+- All versions (concept DOI): [10.5281/zenodo.22136765](https://doi.org/10.5281/zenodo.22136765)
+
+If you use this code, please cite both the associated article and the Zenodo
+release:
+
+```bibtex
+@software{kim2026endovision,
+  author    = {Kim, Hyunjun and Na, Hyeonwoo and Lee, Jaewoo},
+  title     = {{EndoVision pipeline}: lesion-centered {3D} mapping of colonoscopy procedures},
+  year      = {2026},
+  version   = {v1.0.0},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.22136766},
+  url       = {https://doi.org/10.5281/zenodo.22136766}
+}
+```
