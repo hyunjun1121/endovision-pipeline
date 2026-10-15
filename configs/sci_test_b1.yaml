@@ -1,0 +1,49 @@
+# SCI 시험 변형(B1(균등 keyframe 샘플링·동일 예산) — 선별 규칙 이득의 시험
+# 측 대조군) — sci_test.yaml 파생(#54 — 시퀀스 단위 대응 표·트레이드오프 곡선
+# 확정). dev cecum(#52 판독)에서 b1 rmse 5.45 가 greedy 6.58·b0 5.95 를
+# 앞선 반전이 시험 3족에서 재현되는지가 핵심 그림의 성패 판정 축.
+# 실행: seed_run --src runs/sci-test-001 --config configs/sci_test_b1.yaml
+#        --stages s00_frames,s01_topology,s02_lesion 후 s03/s06/s07 재실행.
+# videos 는 T1 3족만 남김(순수 부분집합 — seed_run #54 규칙).
+
+include: sci_test.yaml
+
+name: sci_test_b1
+description: SCI 시험 B1(균등 keyframe 샘플링·동일 예산) — T1 3족 선별 규칙 이득의 대조군(#54 곡선 확정)
+
+selection:
+  mode: uniform        # linspace 등간격 — utility·min_sep 미사용
+
+videos:
+  - video_id: c3vdv2-sigmoid
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c1_sigmoid1_t1_v3
+    operator_prompts:
+      - {frame_idx: 278, box: [0.4800, 0.6500, 0.8800, 1.0000]}
+      - {frame_idx: 306, box: [0.4500, 0.6500, 0.9200, 1.0000]}
+    prompt_source: operator_box
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
+
+  - video_id: c3vdv2-transverse
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c2_transverse1_t4_v3
+    operator_prompts:
+      - {frame_idx: 0, box: [0.5778, 0.4167, 0.6963, 0.5556]}
+      - {frame_idx: 381, box: [0.5926, 0.4259, 0.7111, 0.5741]}
+    prompt_source: operator_box
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
+
+  - video_id: c3vdv2-rectum
+    dataset: c3vdv2
+    role: t1
+    path: c3vdv2/c2_rectum_t3_v3
+    operator_prompts:
+      - {frame_idx: 30, box: [0.2700, 0.2200, 0.6300, 0.6800]}
+      - {frame_idx: 60, box: [0.2700, 0.2200, 0.6300, 0.6800]}
+    prompt_source: operator_box
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}

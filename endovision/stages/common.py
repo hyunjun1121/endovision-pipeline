@@ -61,5 +61,21 @@ def nodes_by_frame(run) -> dict[str, dict]:
     return {r["frame_id"]: r for r in registry.nodes(run.run_dir)}
 
 
+def scoped_tracks(run) -> list[dict]:
+    """config videos 로 트랙 스코프 한정.
+
+    부분집합 시드(#54)는 02_lesion 산출물을 통째로 복사하므로 track 레지스트리에
+    config 에 없는 비디오(예: realcolon)의 트랙이 남는다. s03 이 이를 그대로
+    유닛화하면 all-frames(B0) 변형이 스코프 밖 장기 트랙까지 엔진에 통과시켜
+    워커가 죽는다(#55 실측 — b0 300유닛 미완료·워커 4개 전멸). videos 미기재
+    레거시 config 는 기존대로 전체 트랙.
+    """
+    tracks = registry.tracks(run.run_dir)
+    vids = {v.get("video_id") for v in run.videos()}
+    if not vids:
+        return tracks
+    return [t for t in tracks if t.get("video_id") in vids]
+
+
 def mock_active(cfg: dict, section: str) -> bool:
     return cfg.get(section, {}).get("backend") == "mock"

@@ -5,6 +5,17 @@
 name: default
 seed: 2026
 
+compute:                   # 다중 GPU 작업단위 풀(#46) — s01 영상·s02 영상·s03 트랙 단위.
+                           # 워커는 프로세스 시작 환경으로 CUDA_VISIBLE_DEVICES 고정되고
+                           # 유닛 done 마커로 중단→재실행 이어받기가 유지된다.
+  devices: "0,1"           # 사용 GPU 고정 — 서버 2·3 번은 타 작업과 겹치지 않게 미사용.
+                           # auto(가용 CUDA 전부) | 정수 N(앞쪽 N개) | 1(단일·순차)도 가능.
+                           # 전면 독점이 확실할 때만 "0,1,2,3"·auto 로 운용을 넓힌다.
+  workers_per_gpu: 2       # GPU 당 동시 워커 수 — #46 실측 상향: s03 청크 60 피크 8.4GB·
+                           # SAM2 윈도우 2.4GB·EndoFM 2.1GB 로 47.3GB 대비 5배 이상 여유.
+                           # 2장×2워커 = 4동시(s02 11영상 분할 시 실효 배수). 추가 상향은
+                           # 전 스테이지 동시 피크 실측 후로 제한.
+
 paths:
   data_root: data          # 데이터셋 루트 (c3vd/, c3vdv2/, realcolon/)
   weights_root: weights    # 사전학습 가중치 루트
@@ -60,7 +71,8 @@ geometry:
     ckpt: weights/endo3r/endo3r.pth   # Drive id 11hbBHEqBWes4oK2e8OeNi2RM-QtzhKE0
     python: ""             # Endo3R 전용 conda env python (비우면 시스템 python)
     resolution: 224        # demo.py --resolution
-    chunk: 0               # >0 이면 프레임 수 초과 시 청크 실행(B0 전체 처리 OOM 방어)
+    chunk: 60              # #46 실측 동결: 청크 60 = 0.59초/프레임·피크 8.42GB(47.3GB 중).
+                           # 10→60 단조 개선 확인. B0(155F) 등 초과 트랙만 분할된다.
     # DUSt3R_ViTLarge_BaseDecoder_512_dpt.pth: 서버 스크립트 #4가 weights/dust3r/
     # 에 확보 후 externals/Endo3R/checkpoints/에 심링크(레포 규약, dust3r/model.py:552)
   vggt:
@@ -72,6 +84,8 @@ embedding:
   backend: endofm          # endofm | mock  (DINOv2는 SCI ablation)
   endofm:
     ckpt: weights/endofm/endofm.pth
+    batch: 256             # #46 실측 동결: 배치 1→256 임베딩 코사인 1.0(불변)·46.4fps·
+                           # 피크 2.08GB. 32 이후 처리량 포화 — 여유로 상한값 채택.
 
 selection:                 # [기여 2] 병변 중심 선별·예산 — 잠정치, dev 동결 대상
   mode: greedy             # greedy(제안) | uniform(B1 균등 샘플링) | all(B0 전체)

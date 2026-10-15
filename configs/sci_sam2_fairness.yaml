@@ -1,0 +1,58 @@
+# SAM 2 입력 공정성 실험(#64 · §4-5 사전등록 — sci/readme.md §4-5).
+# 질문: 선택적 파이프라인이 SAM 2 에 keyframe 스트림만 줘도 트랙 마스크
+# 품질이 유지되는가(전프레임 전파 대비). VPS 계열 Dice 관례 +
+# 단절률(fairness.dropout_rate — Parolari ISBI 2025 fragmentation 계열).
+# 재관찰 지표는 이 벤치마크들에서 실시하지 않는다(짧은 클립 — 사전등록 그대로).
+# 2026-09-07 데이터셋 확장(사전등록 변경 — 근거·경위 sci/readme §4-5):
+#   SUN-SEG 프레임은 라이선스 재배포 금지로 승인 이메일 대기 → 대안 3종을
+#   병행 테스트한다. SUN-SEG 프레임 도착 시 4번째 데이터셋으로 자동 합류.
+# 2026-09-07 대규모 확장(사전등록 3차 변경 — 사용자 지시): SUN-SEG 는 승인
+#   불확실로 공식 제외(자동 확보 스텝은 무해 잔존). 나머지 가능 데이터셋
+#   전부·전수 클립으로 확장 — n_clips 24→64(발견 전체 상회: miccaivps 50·
+#   cvcvideo 36). multicenter·C3VD 편입 여부는 server/70 프로브 판돈 후.
+#   마스크 캐시로 기존 32클립(14+18)은 재전파 없이 재사용(멱등).
+name: sci_sam2_fairness
+description: SAM2 입력 공정성 — keyframe 윈도우 전파 vs 전프레임 전파(다중 벤치마크)
+
+datasets:                       # 확보 경로는 server/64_sam2_fairness.txt 참조
+  miccaivps:
+    root: data/MICCAI-VPS       # GewelsJI/PNS-Net 공식 zip — 스크립트 gdown 자동
+    note: "ASU-Mayo 양성 10비디오 + CVC-612/300 시퀀스(Frame/GT — 스캐너 네이티브·컨테이너)"
+    exclude_clips:              # 2026-09-07 2차 판돈(zip 인덱스 실측): IVPS-TrainSet 은
+      - IVPS-TrainSet           # 프레임 4만장 평면 나열 사전학습 혼합 풀(영상 아님 —
+                                # Kvasir 스틸·AUS/CVC 프레임 혼합). 유사-클립 채택 차단.
+  polypgen:
+    root: data/PolypGen         # DebeshJha/PolypGen 영상 시퀀스 GDrive 폴더 — 자동 시도
+    note: "23 양성 시퀀스(프레임별 마스크, 폴립 없는 프레임은 빈 마스크) · CC BY 4.0"
+  polypgenfull:
+    # 대규모 확장(70 프로브 501af35 실측): multicenter zip 내 sequenceData/
+    # positive/seqN/{images_seqN, masks_seqN} + `<stem>_mask` 원본(비크롭)
+    # 양성 시퀀스 — 크롭판 polypgen 과 동일 원천·다른 뷰 레짐(원고 5.6 공개).
+    # data_C1..C6 평면 혼합 풀·imagesAll 은 시퀀스 혼합 유사-클립 — 루트
+    # 분리로 미편입(프로브: 접두사 그룹 최대 18/19프레임, 시퀀스 복원 불가).
+    root: data/PolypGen/PolypGen2021_MultiCenterData_v3/PolypGen2021_MultiCenterData_v3/sequenceData/positive
+    affix_layout: true          # 스캐너 affix 모드(images_*/masks_* + _mask)
+    note: "원본(비크롭) 양성 시퀀스 — seqN 하위 채택, GT≥30F·빈 마스크 관례 동일"
+  cvcvideo:
+    root: data/CVC-ClinicVideoDB  # GIANA 가입 다운로드 rar(사용자 수동) → 해제 시도
+    note: "18 SD + 18 HD 시퀀스 프레임별 마스크(타원 근사) — VPS 정규 벤치마크"
+
+sunseg:                         # 원 사전등록 — 프레임 확보 시 [2.5/5] 병합트리로 합류
+  root: data/SUN-SEG            # 없으면 #64 가 안내 후 멱등 종료(수동 확보 폴백)
+  min_gt_frames: 30             # 클립 채택 하한(GT 비음 프레임 수) — 전 데이터셋 공통
+  n_clips: 64                   # 결정론 선택: clip_id 정렬 처음 N(데이터셋별)
+                                # 2026-09-07 3차 변경 24→64: 발견 전체 사실상
+                                # 전수 선정(대규모 확장 — 근거 sci/readme §8-5)
+  keyframe_ratio: 0.0642        # 시험 greedy processed_ratio 평균(#56 paper_fig_data)
+  min_keyframes: 3              # s03 min_keyframes 와 동일
+  frame_cap: 200                # 클립당 전파 상한(메모리 가드 — 초과 시 앞부분)
+
+lesion:
+  backend: sam2
+  sam2:
+    variant: large
+    ckpt: weights/sam2/sam2.1_hiera_large.pt
+    extend_frames: 90           # 어댑터 기본(관찰 윈도우 연장)
+
+compute:
+  devices: "0"                  # 직렬 2레짐·단일 GPU(0·1 전용 규칙의 부분집합)

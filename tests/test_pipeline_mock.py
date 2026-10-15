@@ -23,6 +23,7 @@ from endovision.stages import (  # noqa: E402
     s00_frames, s01_topology, s02_lesion, s03_geometry, s04_lesion_db,
     s05_report, s06_depth_eval,
 )
+from endovision.stages.common import scoped_tracks  # noqa: E402
 
 
 def _load_make_synthetic():
@@ -97,6 +98,54 @@ class TestPipelineMock(unittest.TestCase):
             ply = self.ctx.run_dir / "03_geometry" / e["video_id"] \
                 / e["track_id"].split(":")[1] / "local.ply"
             self.assertTrue(ply.exists(), f"missing {ply}")
+
+    def test_03_geometry_scopes_tracks_to_config_videos(self):
+        # #55: 부분집합 시드 변형 — track 레지스트리에는 스코프 밖 비디오
+        # (b0 실측: realcolon)의 트랙이 남지만 config videos 가 실행 범위를
+        # 정한다. synthetic-b 는 유닛에서 제외되어야 한다.
+        import shutil
+        import yaml
+        copy_dir = self.ctx.run_dir.parent / "mock-it-scoped"
+        shutil.copytree(self.ctx.run_dir, copy_dir)
+        cfgp = copy_dir / "config.yaml"
+        cfg = yaml.safe_load(cfgp.read_text(encoding="utf-8"))
+        cfg["videos"] = [v for v in cfg.get("videos", [])
+                         if v.get("video_id") == "synthetic-a"]
+        cfgp.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False),
+                        encoding="utf-8")
+        shutil.rmtree(copy_dir / "03_geometry")
+        try:
+            ctx2 = cfgmod.open_run(copy_dir)
+            scoped = scoped_tracks(ctx2)
+            self.assertEqual({t["video_id"] for t in scoped}, {"synthetic-a"})
+            self.assertEqual(len(scoped), 2)  # synthetic-a track 2개만
+            s03_geometry.run(ctx2, force=True)
+            eff = registry.read_jsonl(copy_dir / "03_geometry" / "efficiency.jsonl")
+            self.assertEqual({e["video_id"] for e in eff}, {"synthetic-a"})
+            self.assertEqual(len(eff), 2)
+            on_disk = {p.name for p in (copy_dir / "03_geometry").iterdir()
+                       if p.is_dir()}
+            self.assertEqual(on_disk, {"synthetic-a"})
+        finally:
+            shutil.rmtree(copy_dir, ignore_errors=True)
+
+    def test_scoped_tracks_legacy_no_videos_returns_all(self):
+        # videos 미기재(레거시) config 는 전체 트랙 — 스코프 규칙이 기존
+        # run 의 동작을 바꾸지 않는다.
+        import shutil
+        import yaml
+        copy_dir = self.ctx.run_dir.parent / "mock-it-noscope"
+        shutil.copytree(self.ctx.run_dir, copy_dir)
+        cfgp = copy_dir / "config.yaml"
+        cfg = yaml.safe_load(cfgp.read_text(encoding="utf-8"))
+        cfg.pop("videos", None)
+        cfgp.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False),
+                        encoding="utf-8")
+        try:
+            ctx2 = cfgmod.open_run(copy_dir)
+            self.assertEqual(len(scoped_tracks(ctx2)), 3)  # a 2 + b 1 전체
+        finally:
+            shutil.rmtree(copy_dir, ignore_errors=True)
 
     def test_04_identity_auto_merge_on_revisit(self):
         cands = registry.merge_candidates(self.ctx.run_dir)

@@ -37,6 +37,10 @@ videos:
       - {frame_idx: 268, box: [0.5500, 0.5500, 0.9200, 0.8800]}   # #43 시트 판독(사용자 확정)
       - {frame_idx: 345, box: [0.5000, 0.3000, 0.9000, 0.8000]}   # 384/422(병변 미가시) 교체
     prompt_source: operator_box
+    # gt_intrinsics — C3VD 공개 camera/cfhq190l_omnidirectional_params(#45 증거 수집)의
+    # a0-핀홀 1차 근사. GT·엔진이 같은 K를 공유해 Chamfer 상대 비교는 일정(#46 판독).
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
 
   - video_id: c3vd-cecum-v1
     dataset: c3vd

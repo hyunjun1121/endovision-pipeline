@@ -6,6 +6,8 @@
     "path": 절대경로,
     "kind": "frames"|"video",
     "frames": [파일명...] | null,   # kind=frames
+    "frames_dir": 절대경로 | 생략,  # frames/ 하위 배치(polypgen_run)의
+                                    # 프레임 파일 루트. path 는 시퀀스 루트.
     "n_frames": int,
     "stride": int,                  # per-video 프레임 전개 간격(있을 때만)
     "prompt_source": "gt_boxes"|"operator_box"|"none",
@@ -26,6 +28,13 @@ gt_lesion(=uid)은 s04 정체성 통합의 평가 기준으로만 track 에 기�
                (VOC XML — 프레임당 1파일, <size>는 검사별 상이 실측:
                 001-004 1352×1080 · 002-008 1248×959 — #35 실물 판독)
   synthetic:   data/synthetic/<id>/*.png
+  cas:         data/cas_colon/<케이스>/f%06d.jpg (P2-E 외부 검증 —
+               scripts/convert_cas_colon.py 초순서 재명칭 배치분. 프레임만
+               존재: GT depth·pose·박스 없음 → prompt_source none 고정)
+  polypgen:    data/polypgen_run/<시퀀스>/frames/*.jpg + masks/<스템>.png
+               (E3② 후속 — 79_p3r_e3_polypgen 이 배포본(polypgenfull)을
+               프레임·마스크 스템 1:1 로 재배치. 마스크는 프레임과 동일
+               크기 이진 — GT 박스·프롬프트 원천, prompt_source mask_boxes)
 """
 
 from __future__ import annotations
@@ -38,6 +47,8 @@ LICENSES = {
     "c3vd": "CC BY-NC-SA 4.0",
     "c3vdv2": "CC BY 4.0",
     "realcolon": "CC BY-NC-SA 4.0 (보수적 채택 — #31 배포 README 기준)",
+    "cas": "CC BY 4.0 (figshare 28287929 CAS-Colon — Sci Data s41597-025-05588-3)",
+    "polypgen": "CC BY 4.0 (PolypGen — IEEE Access 9:40496, GDrive/Synapse 배포)",
     "synthetic": "자체 생성(목 모드)",
 }
 
@@ -81,10 +92,17 @@ def build_video_entry(cfg: dict, video: dict) -> dict:
         entry["stride"] = int(video["stride"])
 
     if entry["kind"] == "frames":
-        entry["frames"] = scan_frames_dir(path, dataset)
+        # polypgen_run 배치(79)는 frames/·masks/ 하위 디렉터리 계약 — 프레임
+        # 스캔은 frames/ 를 쓰되 path 는 시퀀스 루트로 유지한다(GT 원천 해석
+        # annotations/·masks/ 및 E3② 분석기는 path 기준). 프레임 직접 배치
+        # 데이터셋(realcolon 등)은 frames_dir 를 기록하지 않는다(기존 불변).
+        frame_root = path / "frames" if (path / "frames").is_dir() else path
+        entry["frames"] = scan_frames_dir(frame_root, dataset)
+        if frame_root != path:
+            entry["frames_dir"] = str(frame_root)
         entry["n_frames"] = len(entry["frames"])
         if entry["n_frames"] == 0:
-            raise ValueError(f"[{video['video_id']}] 프레임 없음: {path}")
+            raise ValueError(f"[{video['video_id']}] 프레임 없음: {frame_root}")
     else:
         import cv2
 
@@ -102,6 +120,8 @@ def build_video_entry(cfg: dict, video: dict) -> dict:
         ]
     elif entry["prompt_source"] == "gt_boxes":
         entry["prompts"] = scan_realcolon_boxes(path, cfg, entry["frames"])
+    elif entry["prompt_source"] == "mask_boxes":
+        entry["prompts"] = scan_mask_boxes(path, cfg, entry["frames"])
     return entry
 
 
@@ -183,6 +203,70 @@ def scan_realcolon_boxes(path: Path, cfg: dict, frames: list[str]) -> list[dict]
                         "object": f"{uid}#{seg_no}", "gt_lesion": uid,
                     })
                     last_sel = idx
+    return sorted(prompts, key=lambda p: p["frame_idx"])
+
+
+def scan_mask_boxes(path: Path, cfg: dict, frames: list[str]) -> list[dict]:
+    """PolypGen GT 마스크 → 정규화 박스 프롬프트(E3② 후속 — 79_p3r_e3_polypgen).
+
+    data/polypgen_run/<시퀀스>/masks/<스템>.png 는 frames/<스템>.jpg 와
+    스템 1:1(79 재배치 규약). 마스크는 프레임과 동일 크기 이진이며
+    non-zero 외곽 박스를 정규화해 프롬프트로 쓴다. 양성 시퀀스는 단일
+    이진 마스크(폴립 1개 가정 — 다중 병소 별도 구분 불가, 한계 병기)로
+    uid 는 시퀀스 단위 상수 "pg-<시퀀스명>". 빈 마스크(비가시) 프레임은
+    건너뛰고, 세그 분리·재프롬프트 간격은 scan_realcolon_boxes 와 동일
+    규칙(gap_tolerance 초과 공백 절단 · 세그 첫 프레임 + interval 간격).
+    """
+    import cv2
+
+    les_cfg = cfg.get("lesion", {})
+    interval = int(les_cfg.get("prompt_interval", 60))
+    gap_tol = int(les_cfg.get("gt_gap_tolerance", 15))
+
+    masks_dir = path / "masks"
+    if not masks_dir.is_dir():
+        raise ValueError(
+            f"[{path.name}] masks/ 없음 — polypgen_run 재배치(79) 확인: "
+            f"data/polypgen_run/<시퀀스>/frames + masks"
+        )
+    name_to_idx = {f: i for i, f in enumerate(frames)}
+    stem_to_frame = {str(f).rsplit(".", 1)[0]: f for f in frames}
+    uid = f"pg-{path.name}"
+    rows: list[tuple[int, list[float]]] = []
+    for mf in sorted(masks_dir.glob("*.png"), key=_natural_key):
+        frame = stem_to_frame.get(mf.stem)
+        if frame is None or frame not in name_to_idx:
+            continue
+        m = cv2.imread(str(mf), cv2.IMREAD_GRAYSCALE)
+        if m is None:
+            continue
+        ys, xs = (m > 127).nonzero()
+        if len(xs) == 0:
+            continue
+        h, w = m.shape[:2]
+        rows.append((name_to_idx[frame], [
+            int(xs.min()) / w, int(ys.min()) / h,
+            int(xs.max()) / w, int(ys.max()) / h]))
+    if not rows:
+        raise ValueError(f"[{path.name}] 유효(비어있지 않은) 마스크 0개 — "
+                         f"frames/masks 스템 정합 확인")
+    rows.sort()
+
+    segments: list[list[tuple[int, list[float]]]] = [[rows[0]]]
+    for prev, cur in zip(rows, rows[1:]):
+        if cur[0] - prev[0] > gap_tol:
+            segments.append([])
+        segments[-1].append(cur)
+    prompts: list[dict] = []
+    for seg_no, seg in enumerate(segments):
+        last_sel = None
+        for idx, box in seg:
+            if last_sel is None or idx - last_sel >= interval:
+                prompts.append({
+                    "frame_idx": idx, "box": [round(v, 6) for v in box],
+                    "source": "mask_boxes", "object": f"{uid}#{seg_no}",
+                    "gt_lesion": uid})
+                last_sel = idx
     return sorted(prompts, key=lambda p: p["frame_idx"])
 
 

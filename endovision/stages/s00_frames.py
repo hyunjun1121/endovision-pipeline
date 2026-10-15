@@ -36,7 +36,10 @@ def run(run, force: bool = False) -> dict:
         if entry["kind"] == "video":
             frame_paths = _extract_video(entry, stage_dir / vid, st, max_side)
         else:
-            frame_paths = [Path(entry["path"]) / f for f in entry["frames"][::st]]
+            # frames_dir: frames/ 하위 배치(polypgen_run — manifest 계약).
+            # 직접 배치 데이터셋은 기록 없음 → path 그대로.
+            root = Path(entry.get("frames_dir", entry["path"]))
+            frame_paths = [root / f for f in entry["frames"][::st]]
 
         for out_idx, fp in enumerate(frame_paths):
             img = common.read_frame(fp)

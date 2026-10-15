@@ -51,22 +51,28 @@ def run_real(frame_paths: list[str], cfg: dict) -> np.ndarray:
 
     model = _cached_model(cfg)
 
+    # 배치 — 프레임 단위 forward(구현 초기값 1)는 ViT-B/16 에서 GPU를 거의
+    # 쓰지 않는다(#46 다중 GPU 정비). embedding.endofm.batch 로 상향.
+    batch = max(1, int((cfg.get("embedding") or {}).get("endofm", {}).get("batch", 32)))
     mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).cuda()
     std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).cuda()
     embs = []
     with torch.no_grad():
-        for p in frame_paths:
-            img = cv2.imread(str(p))
-            if img is None:
-                # cv2 는 실패 시 None 반환 — resize assertion 보다 경로를 명시한다
-                raise FileNotFoundError(f"Endo-FM 프레임 읽기 실패 — 경로 확인: {p}")
-            img = cv2.resize(img, (224, 224))
-            x = torch.from_numpy(img[:, :, ::-1].copy()).permute(2, 0, 1).float().cuda() / 255.0
-            x = (x.unsqueeze(0) - mean) / std
+        for lo in range(0, len(frame_paths), batch):
+            imgs = []
+            for p in frame_paths[lo:lo + batch]:
+                img = cv2.imread(str(p))
+                if img is None:
+                    # cv2 는 실패 시 None 반환 — resize assertion 보다 경로를 명시한다
+                    raise FileNotFoundError(f"Endo-FM 프레임 읽기 실패 — 경로 확인: {p}")
+                img = cv2.resize(img, (224, 224))
+                imgs.append(torch.from_numpy(img[:, :, ::-1].copy())
+                            .permute(2, 0, 1).float() / 255.0)
+            x = (torch.stack(imgs).cuda() - mean) / std
             # 상류 PatchEmbed 는 5D (B,C,T,H,W) 를 요구 — T=1 단일 프레임 feed.
             # space_only readout 은 프레임별 CLS 의 시간 평균이므로 T=1 → 그 프레임 CLS.
-            embs.append(model(x.unsqueeze(2))[0].cpu())
-    emb = F.normalize(torch.stack(embs), dim=1).numpy()
+            embs.append(model(x.unsqueeze(2)).cpu())
+    emb = F.normalize(torch.cat(embs), dim=1).numpy()
     return emb
 
 

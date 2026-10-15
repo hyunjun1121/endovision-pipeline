@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .. import registry
 from ..adapters import colonmapper
+from ..parallel import detect_devices, dispatch
 from . import common
 
 
@@ -30,7 +31,6 @@ def run(run, force: bool = False) -> dict:
     all_rows: list[dict] = []
     summaries: list[dict] = []
 
-    model = None  # 실제 경로에서 1회 로딩 후 영상 간 재사용
     if backend not in ("mock", "none"):
         avail = colonmapper.available(run.cfg)
         if not avail.ok:
@@ -39,39 +39,24 @@ def run(run, force: bool = False) -> dict:
                 f"목 검증은 configs/kci_4video_mock.yaml 사용"
             )
 
-    for vid, frame_rows in fbv.items():
-        loc = None
-        if backend == "mock":
-            rows = colonmapper.mock_node_rows(frame_rows, span=40)
-            graph_pkl = None
-        elif backend == "none":
-            rows = [{**{k: fr[k] for k in ("frame_id", "video_id", "idx")},
-                     "node_id": None, "t": fr["idx"], "assigned": False,
-                     "quality": fr.get("sharpness")} for fr in frame_rows]
-            graph_pkl = None
-        else:
-            graph_pkl = stage_dir / f"{vid}_graph.pkl"
-            if graph_pkl.exists() and not force:
-                # seed_run(#38) 복사본 등 기존 pickle 재사용 — 매핑은 결정론이라
-                # 같은 conf·프레임이면 같은 그래프(재실행 --force 로 무효화).
-                print(f"[s01_topology] {vid}: 그래프 pickle 존재 — 매핑 생략({graph_pkl.name})")
-                rows = colonmapper.node_rows_from_graph(graph_pkl, frame_rows)
-            else:
-                result = colonmapper.run_mapping(
-                    run.cfg, [fr["path"] for fr in frame_rows], graph_pkl, model=model)
-                model = result["model"]
-                rows = colonmapper.node_rows_from_graph(graph_pkl, frame_rows)
-            loc = _localization_phase(run, frame_rows, graph_pkl, model)
-            if loc is not None:
-                model = loc["model"]  # 매핑 생략 시 부트스트랩된 모델을 다음 영상과 공유
-                apply_localization(rows, loc["rows"], loc["node_max_idx"],
-                                   loc["revisit_gap"])
-                registry.write_jsonl(stage_dir / f"{vid}_localization.jsonl", loc["rows"])
-
-        all_rows.extend(rows)
-        summaries.append(_summarize_video(vid, rows))
-        if loc is not None:
-            summaries[-1]["localization"] = loc["stats"]
+    devices = detect_devices(run.cfg)
+    if len(devices) > 1 and backend == "colonmapper":
+        # 비디오 단위 풀 — graph pickle·localization jsonl 은 영상별 파일이라
+        # 워커 간 기록 충돌이 없다. node rows 는 유닛 result 로 모아 부모가
+        # 단독 기록한다. 36k 프레임급 실검사 하나가 지배하는 편차는 무거운
+        # 유닛 우선 배분으로 완화한다(#46 다중 GPU).
+        units = [{"id": vid, "video_id": vid, "weight": float(len(frame_rows)),
+                  "force": force} for vid, frame_rows in fbv.items()]
+        results = dispatch(run.cfg, stage_dir, run.run_dir, "s01_topology",
+                           units, "s01_topology", force=force)
+        for vid in fbv:  # registry 순서 유지 — 결과는 프레임 순서에 무관하지만 통일
+            all_rows.extend(results[vid]["rows"])
+            summaries.append(results[vid]["summary"])
+    else:
+        for vid, frame_rows in fbv.items():
+            res = pool_unit(run, {"id": vid, "video_id": vid, "force": force})
+            all_rows.extend(res["rows"])
+            summaries.append(res["summary"])
 
     errs = registry.validate("nodes", all_rows)
     if errs:
@@ -84,6 +69,57 @@ def run(run, force: bool = False) -> dict:
     (stage_dir / "map_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
+
+
+_WORKER_MODEL = None  # 워커 프로세스 내 비디오 간 모델 재사용(로딩 절약 전용)
+
+
+def pool_unit(run, unit: dict) -> dict:
+    """비디오 1개의 매핑(+로컬라이제이션) — 풀 워커·순차 공용.
+
+    graph pickle·<vid>_localization.jsonl 은 이 비디오 전용 파일이므로
+    병렬 워커 간 충돌이 없다. node rows 는 result 로 반환해 부모가
+    node_registry.jsonl 에 단독 기록한다.
+    """
+    global _WORKER_MODEL
+    vid = unit["video_id"]
+    backend = run.cfg.get("topology", {}).get("backend", "colonmapper")
+    stage_dir = run.stage_dir("s01_topology")
+    frame_rows = common.frames_by_video(run)[vid]
+    model = _WORKER_MODEL
+    loc = None
+    if backend == "mock":
+        rows = colonmapper.mock_node_rows(frame_rows, span=40)
+        graph_pkl = None
+    elif backend == "none":
+        rows = [{**{k: fr[k] for k in ("frame_id", "video_id", "idx")},
+                 "node_id": None, "t": fr["idx"], "assigned": False,
+                 "quality": fr.get("sharpness")} for fr in frame_rows]
+        graph_pkl = None
+    else:
+        graph_pkl = stage_dir / f"{vid}_graph.pkl"
+        if graph_pkl.exists() and not unit.get("force"):
+            # seed_run(#38) 복사본 등 기존 pickle 재사용 — 매핑은 결정론이라
+            # 같은 conf·프레임이면 같은 그래프(재실행 --force 로 무효화).
+            print(f"[s01_topology] {vid}: 그래프 pickle 존재 — 매핑 생략({graph_pkl.name})")
+            rows = colonmapper.node_rows_from_graph(graph_pkl, frame_rows)
+        else:
+            result = colonmapper.run_mapping(
+                run.cfg, [fr["path"] for fr in frame_rows], graph_pkl, model=model)
+            model = result["model"]
+            rows = colonmapper.node_rows_from_graph(graph_pkl, frame_rows)
+        loc = _localization_phase(run, frame_rows, graph_pkl, model)
+        if loc is not None:
+            model = loc["model"]  # 매핑 생략 시 부트스트랩된 모델을 다음 영상과 공유
+            apply_localization(rows, loc["rows"], loc["node_max_idx"],
+                               loc["revisit_gap"])
+            registry.write_jsonl(stage_dir / f"{vid}_localization.jsonl", loc["rows"])
+    _WORKER_MODEL = model
+
+    summary = _summarize_video(vid, rows)
+    if loc is not None:
+        summary["localization"] = loc["stats"]
+    return {"rows": rows, "summary": summary}
 
 
 def _entry_boundary(ts: list[int]) -> int:

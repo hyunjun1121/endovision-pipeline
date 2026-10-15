@@ -25,6 +25,11 @@
   ego_graph(radius_bayesian)가 전 노드를 덮는 소규모 그래프(c3vd entry
   부분그래프 3노드 체인 × radius 2)에서 rest_of_graph=[] 로 ZeroDivisionError.
   install_localization_guards() 로 클래스 메서드를 가드본으로 교체한다.
+- visualization_utils 기결함 1건(87 sci-rc-scale-001 서버 실측): 모듈 최상위에서
+  공유 mapping_frames 디렉터리를 rmtree→재생성한다. 풀 워커가 동시에 첫
+  임포트하면 같은 디렉터리를 동시에 지우다가 FileNotFoundError 로 죽는다
+  (4워커 동시 시작에 3사망·1생존). _import_topological 파일 락으로 임포트를
+  직렬화한다 — 외부 레포는 무수정.
 """
 
 from __future__ import annotations
@@ -258,6 +263,32 @@ def _setup_syspath(cfg: dict) -> Path:
     return root
 
 
+def _import_topological(qualname: str):
+    """topological.* 최초 임포트를 파일 락으로 직렬화 — 모듈 최상위 rmtree 경합 방지.
+
+    visualization_utils 임포트 시 공유 mapping_frames 디렉터리를 rmtree→재생성
+    한다(87 실측). 풀 워커 N개가 동시에 첫 임포트하면 같은 디렉터리를 동시에
+    지우다가 이미 지워진 항목에서 FileNotFoundError 로 죽는다. 락으로 한
+    프로세스씩 임포트하면 이후 임포트의 rmtree 는 재생성된 빈 디렉터리만
+    지워 무경합 통과한다. mapping_frames 는 라이브러리 시각화 스크래치일
+    뿐 — 그래프 pickle 은 run 디렉터리에 저장되므로 과학 산출과 무관하다.
+    fcntl 은 Linux 전용이라 함수 내 임포트(로컬 목 테스트는 미경유).
+    """
+    mod = sys.modules.get(qualname)
+    if mod is not None:
+        return mod
+    import fcntl
+    import importlib
+    import tempfile
+    lock_p = Path(tempfile.gettempdir()) / "endovision-topological-import.lock"
+    with open(lock_p, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            return importlib.import_module(qualname)
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
 def build_model(cfg: dict, ckpt_path: str | Path, device: str = "cuda"):
     """mapping_vg.py 의 모델 로딩 절차를 최소복제 (레포 무수정)."""
     import torch  # noqa: F401
@@ -318,7 +349,8 @@ def run_mapping(cfg: dict, image_paths: list[str], save_path: str | Path, model=
     conf = build_conf(cfg, save_path, short_sim,
                       device="cuda" if torch.cuda.is_available() else "cpu")
 
-    from topological.colonmapper import topological_mapping
+    topological_mapping = _import_topological(
+        "topological.colonmapper").topological_mapping
 
     transform = T.Compose([
         T.ToTensor(),
@@ -394,8 +426,10 @@ def run_localization(cfg: dict, graph_pkl: str | Path, frame_paths: list[str],
 
     _setup_syspath(cfg)
     from datasets.vg_genericdataset import ImagesFromListVG
-    from topological.likelihood import LikelihoodEstimator
-    from topological.topological_map_localization import TopologicalMapLocalization
+    LikelihoodEstimator = _import_topological(
+        "topological.likelihood").LikelihoodEstimator
+    TopologicalMapLocalization = _import_topological(
+        "topological.topological_map_localization").TopologicalMapLocalization
     install_localization_guards(TopologicalMapLocalization)
 
     save_path = Path(graph_pkl).parent / (Path(graph_pkl).stem + "_loc.tmp")

@@ -1,0 +1,15 @@
+# SCI dev 절제(기여2 utility 항별 녹아웃 · #65) — occlusion: 가림 페널티(음수 → 0화=페널티 제거).
+# 시드: runs/sci-dev-t1-001(cecum — dev_points 계열과 동일 혈통).
+# 실행: seed_run --src runs/sci-dev-t1-001 --config configs/sci_abl_util_occlusion.yaml
+#       --stages s00_frames,s01_topology,s02_lesion 후 s03+s07 재실행(#65).
+# 해석: rmse/chamfer/processed_ratio 를 기준 dev greedy(6.58/16.97/0.0516,
+#       #54 paper_fig_data)와 대조 — 항 제거의 변화가 곧 항 기여.
+
+include: sci_dev_t1.yaml
+
+name: sci_abl_util_occlusion
+description: dev 절제(utility occlusion 녹아웃) — #65 항별 기여 측정
+
+selection:
+  weights:
+    occlusion: 0.0

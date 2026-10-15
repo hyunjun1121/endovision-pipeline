@@ -145,6 +145,10 @@ def _dump_pose_intrinsic(item, out: Path, frame_paths: list[str],
     poses_all 행 순서 = demo.py 의 정렬(파일명 사전순) — 프레임 스템 목록을
     같은 순서로 stems 로 기록해 스템 매칭이 가능하게 한다(사전순≠숫자순인
     v1 unpadded 파일명 방어). intrinsic 은 (3,3) 단일 또는 (N,3,3) 프레임별.
+
+    모양 정규화 후 (N,4,4) 만 수용한다(#48: 기존 가드 ndim==2 ∧
+    shape[1:]==(4,4) 는 서로 모순 — (N,4,4) 는 ndim 3 — 로 npz 가 한 번도
+    기록되지 않았고 s07 전 트랙이 npz 0항 영평가였다).
     """
     if not isinstance(item, dict):
         return
@@ -154,11 +158,39 @@ def _dump_pose_intrinsic(item, out: Path, frame_paths: list[str],
         return
     poses = np.asarray(poses, dtype=np.float64)
     intr = np.asarray(intr, dtype=np.float64)
+    while poses.ndim > 3 and poses.shape[0] == 1:   # 배치 축
+        poses = poses[0]
+    if poses.ndim == 2 and poses.shape[1] == 16:    # 평탄 행렬 행
+        poses = poses.reshape(-1, 4, 4)
+    elif poses.ndim == 3 and poses.shape[1:] == (3, 4):  # 동차 미완성 행
+        bottom = np.tile(np.array([0.0, 0.0, 0.0, 1.0]), (len(poses), 1, 1))
+        poses = np.concatenate([poses, bottom], axis=1)
     stems = [Path(p).stem for p in sorted(frame_paths, key=lambda p: Path(p).name)]
-    if poses.ndim == 2 and poses.shape[1:] == (4, 4) and len(stems) == len(poses):
+    if poses.ndim == 3 and poses.shape[1:] == (4, 4) and len(stems) == len(poses):
         np.savez(out / name, poses=poses, intrinsic=intr, stems=np.array(stems))
 
-    # 다른 모양(배치 차원 포함 등)은 계약 외 — s07 이 스킵하도록 기록만 남긴다.
+    # 정규화 후에도 (N,4,4) 가 아니면 계약 외 — s07 이 스킵하도록 기록만 남긴다.
+
+
+def _build_chunks(frame_paths: list[str], chunk: int) -> list[list[str]]:
+    """연속 불겹침 청크 — 종료 청크 1프레임은 직전 청크에 병합(#57 확증).
+
+    Endo3R 포크 forward 는 마지막 프레임을 루프 밖(dust3r/model.py:816
+    preds.append(res2))에서 처리해 단일 프레임 입력에서 preds 초기화(805)
+    도달 전 break 탈출 → preds=None AttributeError. #57 프로브 실측:
+    종료청크 1프레임 → 크래시 4/4, 종료청크 2·3프레임 완료 17유닛 —
+    2프레임 이상이면 안전. externals 무수정 원칙상 어댑터에서 병합한다
+    (병합 청크는 chunk+1 — 실행 규모는 기존 청크와 동급).
+    """
+    if chunk < 2:
+        raise ValueError(
+            f"Endo3R 청크는 2 이상이어야 한다(1프레임 입력은 포크 forward 가 "
+            f"처리 불가 — 현재값 {chunk})")
+    chunks = [frame_paths[i:i + chunk] for i in range(0, len(frame_paths), chunk)]
+    if len(chunks) >= 2 and len(chunks[-1]) == 1:
+        chunks[-2].append(chunks[-1][0])
+        chunks.pop()
+    return chunks
 
 
 def _run_chunked(frame_paths: list[str], out_dir: str | Path, cfg: dict,
@@ -180,7 +212,8 @@ def _run_chunked(frame_paths: list[str], out_dir: str | Path, cfg: dict,
     merged_depth.mkdir(parents=True, exist_ok=True)
     shim = Path(__file__).with_name("endo3r_shim.py")
 
-    chunks = [frame_paths[i:i + chunk] for i in range(0, len(frame_paths), chunk)]
+    chunks = _build_chunks(frame_paths, chunk)
+    final_merged = len(chunks[-1]) > chunk
     pts_parts: list[np.ndarray] = []
     n_depth = 0
     for k, part in enumerate(chunks):
@@ -221,7 +254,8 @@ def _run_chunked(frame_paths: list[str], out_dir: str | Path, cfg: dict,
     stats = {
         "engine": "endo3r", "mock": False, "n_frames": len(frame_paths),
         "n_depth_maps": n_depth, "chunked": True, "chunk_size": chunk,
-        "n_chunks": len(chunks), "depth_dir": str(merged_depth),
+        "n_chunks": len(chunks), "final_chunk_merged": final_merged,
+        "depth_dir": str(merged_depth),
         "note": "청크별 국소 좌표계 — local.ply 는 청크 점군의 합집합(B0 한계 명시)",
         **ply_stats,
     }

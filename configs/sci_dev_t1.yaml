@@ -24,3 +24,6 @@ videos:
       - {frame_idx: 268, box: [0.5500, 0.5500, 0.9200, 0.8800]}   # sci_dev.yaml 과 동일(#43 확정)
       - {frame_idx: 345, box: [0.5000, 0.3000, 0.9000, 0.8000]}
     prompt_source: operator_box
+    # gt_intrinsics — sci_dev.yaml cecum 항목과 동일(#45 camera 파라미터 a0-핀홀 근사)
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}

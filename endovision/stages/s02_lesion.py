@@ -16,6 +16,7 @@ import numpy as np
 
 from .. import registry
 from ..adapters import endofm, sam2
+from ..parallel import detect_devices, dispatch
 from . import common
 
 
@@ -25,28 +26,26 @@ def run(run, force: bool = False) -> dict:
     fbv = common.frames_by_video(run)
     node_of = common.nodes_by_frame(run)
     manifest = _load_manifest(run)
+    devices = detect_devices(run.cfg)
 
-    track_rows: list[dict] = []
-    for entry in manifest["entries"]:
-        vid = entry["video_id"]
-        frame_rows = fbv.get(vid, [])
-        if not frame_rows or not entry.get("prompts"):
-            continue  # 프롬프트 없는 비디오는 기하 전용(GT 비교 대상) — 건너뜀
-        prompts = _map_prompts_to_rows(entry["prompts"], frame_rows)
-
-        masks_root = stage_dir / "masks" / vid
-        if backend == "mock":
-            frame_paths = [Path(fr["path"]) for fr in frame_rows]
-            tracks = sam2.mock_propagate(frame_paths, prompts, masks_root, track_gap=15)
-        else:
-            avail = sam2.available(run.cfg)
-            if not avail.ok:
-                raise RuntimeError(f"SAM 2 사용 불가: {avail.reasons}")
-            px_prompts = _prompts_to_pixels(prompts, frame_rows)
-            tracks = _sam2_tracks_px(px_prompts, frame_rows, masks_root, run.cfg)
-
-        track_rows.extend(
-            _track_rows(vid, tracks, frame_rows, node_of, run, stage_dir, backend))
+    # 유닛 = 비디오(SAM 2 전파는 비디오 내에서 자기회귀 — 비디오 축이 병렬 축).
+    # 마스크·임베딩은 <video>/<track> 전용 경로라 워커 간 기록 충돌이 없고,
+    # track rows 는 유닛 result 로 모아 부모가 레지스트리를 단독 기록한다(#46).
+    entries = [e for e in manifest["entries"]
+               if fbv.get(e["video_id"]) and e.get("prompts")]
+    all_track_rows: list[dict] = []
+    if len(devices) > 1 and backend == "sam2":
+        units = [{"id": e["video_id"], "video_id": e["video_id"],
+                  "weight": float(len(fbv[e["video_id"]]))} for e in entries]
+        results = dispatch(run.cfg, stage_dir, run.run_dir, "s02_lesion",
+                           units, "s02_lesion", force=force)
+        for e in entries:
+            all_track_rows.extend(results[e["video_id"]]["track_rows"])
+    else:
+        for e in entries:
+            all_track_rows.extend(
+                pool_unit(run, {"id": e["video_id"], "video_id": e["video_id"]})["track_rows"])
+    track_rows = all_track_rows
 
     errs = registry.validate("tracks", track_rows)
     if errs:
@@ -113,6 +112,37 @@ def _visibility_profile(stage_dir: Path, track_rows: list[dict]) -> dict:
 def _load_manifest(run) -> dict:
     p = run.stage_dir("s00_frames") / "manifest.json"
     return json.loads(p.read_text(encoding="utf-8"))
+
+
+def pool_unit(run, unit: dict) -> dict:
+    """비디오 1개의 SAM 2 전파 → track rows(임베딩 포함) — 풀 워커·순차 공용.
+
+    masks/<video>/<track>·embeddings/<video>/<track>.npy 는 이 비디오 전용
+    경로라 병렬 워커 간 충돌이 없다.
+    """
+    vid = unit["video_id"]
+    backend = run.cfg.get("lesion", {}).get("backend", "sam2")
+    stage_dir = run.stage_dir("s02_lesion")
+    fbv = common.frames_by_video(run)
+    node_of = common.nodes_by_frame(run)
+    manifest = _load_manifest(run)
+    entry = next(e for e in manifest["entries"] if e["video_id"] == vid)
+    frame_rows = fbv[vid]
+
+    prompts = _map_prompts_to_rows(entry["prompts"], frame_rows)
+    masks_root = stage_dir / "masks" / vid
+    if backend == "mock":
+        frame_paths = [Path(fr["path"]) for fr in frame_rows]
+        tracks = sam2.mock_propagate(frame_paths, prompts, masks_root, track_gap=15)
+    else:
+        avail = sam2.available(run.cfg)
+        if not avail.ok:
+            raise RuntimeError(f"SAM 2 사용 불가: {avail.reasons}")
+        px_prompts = _prompts_to_pixels(prompts, frame_rows)
+        tracks = _sam2_tracks_px(px_prompts, frame_rows, masks_root, run.cfg)
+
+    track_rows = _track_rows(vid, tracks, frame_rows, node_of, run, stage_dir, backend)
+    return {"track_rows": track_rows}
 
 
 def _map_prompts_to_rows(prompts: list[dict], frame_rows: list[dict]) -> list[dict]:

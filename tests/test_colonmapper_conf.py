@@ -121,5 +121,32 @@ class TestLocalizationConf(unittest.TestCase):
         self.assertEqual(graph_dict["node_ids"], [0, 1])
 
 
+class TestLockedTopologicalImport(unittest.TestCase):
+    """87 sci-rc-scale-001 임포트 레이스 — 최초 임포트 직렬화 계약(외부 레포·fcntl 불필요)."""
+
+    def test_cached_module_fast_path(self):
+        # sys.modules 히트는 락 없이 즉시 반환 — 워커 내 영상 간 재사용 경로
+        import types
+
+        stub = types.ModuleType("topological.colonmapper")
+        stub.topological_mapping = sentinel = object()
+        sys.modules["topological.colonmapper"] = stub
+        try:
+            mod = colonmapper._import_topological("topological.colonmapper")
+            self.assertIs(mod, stub)
+            self.assertIs(mod.topological_mapping, sentinel)
+        finally:
+            del sys.modules["topological.colonmapper"]
+
+    def test_adapters_route_through_lock_helper(self):
+        # 모듈 최상위 rmtree 를 트리거하는 topological.* 직접 import 금지 —
+        # 전부 _import_topological 경유(87 4워커 동시 임포트 3사망 재발 방지)
+        src = Path(colonmapper.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("from topological.colonmapper import", src)
+        self.assertNotIn("from topological.likelihood import", src)
+        self.assertNotIn("from topological.topological_map_localization import", src)
+        self.assertIn("_import_topological(\n", src)
+
+
 if __name__ == "__main__":
     unittest.main()

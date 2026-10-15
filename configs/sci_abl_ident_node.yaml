@@ -1,0 +1,16 @@
+# SCI dev 절제(기여1 identity 항별 녹아웃 · #65) — node: 위상 node 호환도(Jaccard).
+# 시드: runs/sci-dev-001(전체 dev — gt_lesion 라벨 존재 → 병합 순도 측정 가능).
+# 실행: seed_run --stages s00,s01,s02 후 s04 재실행 → analyze_identity_queue
+#       (purity·recall) 를 기준(231쌍·auto 0.5 정밀도 1.0)과 대조(#65).
+# 주의: identity 가중치는 s04 병합 점수에만 영향 — s03/s07 수치 불변.
+
+include: sci_dev.yaml
+
+name: sci_abl_ident_node
+description: dev 절제(identity node 녹아웃) — #65 항별 기여 측정
+
+identity:
+  weights:
+    node: 0.0
+  thresholds:
+    auto_merge: 0.5   # 동결값(#44) 정렬 — 그리드 분석은 임계 무관이나 s04 자동 판정 일관

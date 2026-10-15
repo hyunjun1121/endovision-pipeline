@@ -1,0 +1,23 @@
+# SCI 시험 변형(B0(전체 프레임·동일 엔진) — 선택성 이득의 시험 측 대조군) —
+# sci_test.yaml 파생(#54 — 시퀀스 단위 대응 표·트레이드오프 곡선 확정).
+# 실행: seed_run --src runs/sci-test-001 --config configs/sci_test_b0.yaml
+#        --stages s00_frames,s01_topology,s02_lesion 후 s03/s06/s07 재실행.
+# videos 오버라이드 없음 — 소스 11비디오 전체를 상속한다(#58 T2 확장).
+#   #54–56 은 T1 3족 오버라이드로 s03 을 한정했고(#55 scoped_tracks),
+#   realcolon T2 베이스라인은 종료 청크 1프레임 크래시(#57 확증 — 어댑터
+#   _build_chunks 병합 수정) 해소 후 #58 에서 전체 스코프로 실행한다.
+#   b0 run 의 s00/s01/s02 는 시드가 소스에서 통째로 복사한 11비디오라
+#   스코프 확장에 추가 시딩이 필요 없다.
+# 임계·프롬프트는 sci_test.yaml 동결값에서 불변 — 시험 1회 평가 원칙 유지.
+
+include: sci_test.yaml
+
+name: sci_test_b0
+description: SCI 시험 B0(전체 프레임·동일 엔진) — 11비디오 선택성 이득의 대조군(#54 T1·#58 T2 확장)
+
+selection:
+  mode: all            # 예산·특징계산 없이 전체 후보 엔진 통과
+
+geometry:
+  endo3r:
+    chunk: 24         # B0 청크(#44 와 동일값)

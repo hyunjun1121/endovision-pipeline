@@ -16,6 +16,9 @@
 name: sci_test
 description: SCI 시험(1회) — T1 v2 3족 + realcolon 사전등록 8검사(#40 selection_table)
 
+compute:
+  devices: "0,1"    # GPU 고정(#46) — 서버 2·3 번은 타 작업 존중으로 미사용
+
 topology:
   colonmapper:
     localization:
@@ -40,6 +43,11 @@ videos:
       - {frame_idx: 278, box: [0.4800, 0.6500, 0.8800, 1.0000]}   # #43 시트 판독(사용자 확정)
       - {frame_idx: 306, box: [0.4500, 0.6500, 0.9200, 1.0000]}   # 최종 프레임 근접·선명
     prompt_source: operator_box
+    # gt_intrinsics — C3VD 공개 camera/cfhq190l_omnidirectional_params(#45 증거 수집)의
+    # a0-핀홀 1차 근사. GT·엔진이 같은 K를 공유해 Chamfer 상대 비교는 일정(#46 판독).
+    # v1 등 pose 미검증 데이터셋에는 기입하지 않는다(Chamfer 스킵 = 기존 계약).
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
 
   - video_id: c3vdv2-transverse
     dataset: c3vdv2
@@ -49,6 +57,9 @@ videos:
       - {frame_idx: 0, box: [0.5778, 0.4167, 0.6963, 0.5556]}    # #19 판독
       - {frame_idx: 381, box: [0.5926, 0.4259, 0.7111, 0.5741]}
     prompt_source: operator_box
+    # gt_intrinsics — sigmoid 항목 주석과 동일 근거(#45 camera 파라미터)
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
 
   - video_id: c3vdv2-rectum
     dataset: c3vdv2
@@ -58,6 +69,9 @@ videos:
       - {frame_idx: 30, box: [0.2700, 0.2200, 0.6300, 0.6800]}    # #43 시트 판독(사용자 확정)
       - {frame_idx: 60, box: [0.2700, 0.2200, 0.6300, 0.6800]}    # 병변 국소 구간 30–90의 선명 2컷
     prompt_source: operator_box
+    # gt_intrinsics — sigmoid 항목 주석과 동일 근거(#45 camera 파라미터)
+    gt_intrinsics: {fx: 769.243600037458, fy: 769.243600037458,
+                    cx: 679.544839263292, cy: 543.975887548343}
 
   # realcolon 시험 8검사 — #40 사전등록 규칙 선정(bbps≥8·앵커·브랜드 스왑).
   # 프레임수는 video_info.csv 정합값(validation_report.json).

@@ -40,6 +40,9 @@ def run(run, force: bool = False) -> dict:
     min_px = int(ecfg.get("lesion_min_px", 50))
     max_pts = int(ecfg.get("interval_max_points", 50_000))
     chamfer_n = int(ecfg.get("chamfer_sample", 4000))
+    # GT pose 역컨벤션(#48 진단 — C3VD pose.txt world2cam 근거). 설정으로
+    # 뒤집을 수 있게 남겨둔다(재검증 시 재평가만으로 반영).
+    gt_pose_inv = bool(ecfg.get("interval_gt_pose_inv", True))
     # GT pose 프레임 매핑(행 k = 프레임 번호 k)은 c3vdv2 에서만 검증됨 —
     # v1(276행/552프레임 불일치)은 #41 배치 계약 확정 전 비활성.
     pose_datasets = set(ecfg.get("pose_datasets", ["c3vdv2"]))
@@ -47,6 +50,9 @@ def run(run, force: bool = False) -> dict:
     geo_dir = run.run_dir / "03_geometry"
 
     per_video, notes = [], []
+    # s00 manifest idx→원본 경로 — 구형 keyframes(#46 이전, path 미기록)의
+    # 선택 프레임 스텝 복원용(#45 영평가 원인 수정).
+    fbv = common.frames_by_video(run)
     for video in run.videos():
         vid = video["video_id"]
         if video.get("dataset") not in GT_DEPTH_DATASETS:
@@ -55,6 +61,7 @@ def run(run, force: bool = False) -> dict:
         if seq is None or not seq.exists():
             notes.append(f"{vid}: 경로 미확정 — 평가 제외")
             continue
+        idx2path = {fr["idx"]: fr["path"] for fr in fbv.get(vid, [])}
 
         gt_map = {}
         for p in (seq / "depth").glob("*"):
@@ -84,7 +91,8 @@ def run(run, force: bool = False) -> dict:
             eng = load_engine_pose_intrinsic(tdir)  # stem → (K, pose)
 
             row = _eval_track(run, kf, estats, depth_dir, eng, gt_map, gt_poses,
-                              k_gt, min_px, max_pts, chamfer_n)
+                              k_gt, min_px, max_pts, chamfer_n, idx2path,
+                              gt_pose_inv=gt_pose_inv)
             if row is not None:
                 (vdir / "per_track").mkdir(parents=True, exist_ok=True)
                 (vdir / "per_track" / f"{tdir.name}.json").write_text(
@@ -110,27 +118,37 @@ def run(run, force: bool = False) -> dict:
 def _eval_track(run, kf: dict, estats: dict, depth_dir: Path,
                 eng: dict, gt_map: dict, gt_poses: list | None,
                 k_gt: np.ndarray | None, min_px: int, max_pts: int,
-                chamfer_n: int) -> dict | None:
-    """keyframes.json 의 선택 프레임에 대한 병변 구간 평가 (GT 마스크 영역)."""
+                chamfer_n: int, idx2path: dict | None = None,
+                gt_pose_inv: bool = True) -> dict | None:
+    """keyframes.json 의 선택 프레임에 대한 병변 구간 평가 (GT 마스크 영역).
+
+    gt_pose_inv — 구간 점군 조립에서 GT pose 를 world2cam 로 해석해 역변환
+    (#48 컨벤션 진단: C3VD pose.txt 는 역컨벤션 — 두 앵커 모두 inv_gt 가
+    양방향 Chamfer 최저). 프레임 RMSE·상대회전(컨벤션 불변량)엔 영향 없다.
+    """
     vid = kf["track_id"].split(":")[0]
     tlocal = kf["track_id"].split(":")[1]
     masks = run.run_dir / "02_lesion" / "masks" / vid / tlocal
     frames = []
     gt_world, pred_world, scales = [], [], []
     misses = []
-    # 엔진 depth npy 색인 — 출력 파일명이 소스 스템과 일치하지 않는 경우를 위한
-    # 위치 매칭(개수 일치 시 demo 의 정렬 입력 순서와 대응). 스템 불일치인지
-    # npy 자체 부재인지 misses 로 판별된다(#44 전 트랙 영평가 대응).
+    # 엔진 depth npy 색인 — 출력 파일명이 소스 스텝과 일치하지 않는 경우만 위치
+    # 매칭(개수 일치 시 demo 의 정렬 입력 순서와 대응)으로 대체한다. 구형
+    # keyframes(#46 이전 — selected 에 path 미기록)는 s00 manifest 의 idx→경로로
+    # 스텝을 복원한다. 스텝 복원 실패·npy 부재·GT 부재는 misses 로 각각 판별.
     sel_rows = kf.get("selected", [])
     npys = sorted(depth_dir.glob("*.npy")) if depth_dir.is_dir() else []
     by_stem = {p.stem: p for p in npys}
+    sel_stems = [Path(s.get("path", "")).stem for s in sel_rows]
     positional = {}
     if npys and len(npys) == len(sel_rows) \
-            and not all(Path(s.get("path", "")).stem in by_stem for s in sel_rows):
-        positional = dict(zip(sorted(Path(s.get("path", "")).stem for s in sel_rows), npys))
+            and not all(s in by_stem for s in sel_stems) \
+            and all(sel_stems):  # 빈 스텝(복원 실패)은 위치 매칭 근거가 없다
+        positional = dict(zip(sorted(sel_stems), npys))
     for sel in sel_rows:
         idx = int(sel["idx"])
-        stem = Path(sel.get("path", "")).stem
+        stem = (Path(sel["path"]).stem if sel.get("path")
+                else Path((idx2path or {}).get(idx, "")).stem)
         mask_p = masks / f"{idx:06d}.png"
         pred_p = by_stem.get(stem) or positional.get(stem)
         if not mask_p.exists():
@@ -140,32 +158,38 @@ def _eval_track(run, kf: dict, estats: dict, depth_dir: Path,
         if mask is None or not mask.any():
             misses.append(f"F{idx}: 빈 마스크")
             continue
-        k = _frame_num(Path(sel.get("path", "x.png")).name)
+        k = _frame_num(stem) if stem else None
         gt_p = gt_map.get(k)
-        if pred_p is not None and pred_p.exists() and gt_p is not None:
-            e = eng.get(stem)
-            if e is not None:
-                r = eval_frame_lesion_rmse(
-                    _load_pred_depth(pred_p), _load_gt_depth(gt_p), mask,
-                    e[0], min_px)
-                if r is None:
-                    misses.append(f"F{idx}: 병변 유효화소 {min_px} 미만")
-                else:
-                    frames.append({"idx": idx, **r})
-                    scales.append(r["scale"])
-            else:
-                misses.append(f"F{idx}: 엔진 intrinsic 없음(npz {len(eng)}항)")
+        e = eng.get(stem)
+        if pred_p is None or not pred_p.exists():
+            misses.append(f"F{idx}: 엔진 depth 미매칭"
+                          f"(npy {len(npys)}개, stem='{stem or '?'})")
+        elif gt_p is None:
+            misses.append(f"F{idx}: GT depth 부재(k={k})")
+        elif e is None or e[0] is None:
+            # npz 부재 또는 intrinsic 모양 계약 외(#48: K None 로 RBSE 대신
+            # 크래시 가지 않도록 미스로 판별)
+            misses.append(f"F{idx}: 엔진 intrinsic 없음(npz {len(eng)}항)")
         else:
-            misses.append(f"F{idx}: depth/GT 미매칭(npy {len(npys)}개)")
+            r = eval_frame_lesion_rmse(
+                _load_pred_depth(pred_p), _load_gt_depth(gt_p), mask,
+                e[0], min_px)
+            if r is None:
+                misses.append(f"F{idx}: 병변 유효화소 {min_px} 미만")
+            else:
+                frames.append({"idx": idx, **r})
+                scales.append(r["scale"])
 
         # 구간 Chamfer 용 월드 점군 — GT(GT K·pose·원본 그리드)와 엔진(K·pose)
-        if k_gt is not None and gt_poses is not None and 0 <= k < len(gt_poses) \
-                and k in gt_map:
+        if k_gt is not None and gt_poses is not None and k is not None \
+                and 0 <= k < len(gt_poses) and k in gt_map:
             gt_d = _load_gt_depth(gt_map[k])
             if gt_d.shape == mask.shape:
                 pts = pixel_points(gt_d, k_gt, mask)
                 if len(pts):
-                    gt_world.append(_apply_pose(pts, gt_poses[k]))
+                    T = (np.linalg.inv(gt_poses[k]) if gt_pose_inv
+                         else gt_poses[k])
+                    gt_world.append(_apply_pose(pts, T))
             e = eng.get(stem)
             if e is not None and e[1] is not None \
                     and pred_p is not None and pred_p.exists():
@@ -198,15 +222,27 @@ def _eval_track(run, kf: dict, estats: dict, depth_dir: Path,
     if misses:
         out["misses"] = misses
 
-    # 구간 Chamfer — 전역 스케일(프레임 스케일 중앙값)로 엔진 월드 점군 정렬
+    # 구간 Chamfer — 엔진 월드 점군을 GT 점군에 전역 유사정렬(ICP — NN 대응
+    # Umeyama 반복) 후 대칭 최근접 거리. 세계원점·스케일 게이지의 임의성만
+    # 제거하며(49 실행 실측: scale-only 는 원점 오프셋에 지배, 단발 Umeyama 는
+    # 대응점 가정 위반으로 크래시) 남는 잔차가 "같은 병변이 한 덩어리로
+    # 찍히는가"의 관측 통합 일관성을 직접 재는 양이 된다.
     if len(gt_world) >= 2 and len(pred_world) >= 2 and scales:
-        g = _subsample(np.concatenate(gt_world, axis=0), max_pts)
-        s = float(np.median(scales))
-        p = _subsample(np.concatenate(pred_world, axis=0), max_pts) * s
+        g_all = np.concatenate(gt_world, axis=0)
+        p_all = np.concatenate(pred_world, axis=0)
+        s0 = float(np.median(scales))
+        g = _subsample(g_all, max_pts)
+        p = _subsample(p_all, max_pts)
+        T = icp_align(p, g, s0)               # s0 는 시드 스케일로 내부 적용
+        p = _apply_pose(p, T)
         c = chamfer(g, p, chamfer_n)
-        out["interval"] = {"n_gt_points": int(len(np.concatenate(gt_world, axis=0))),
-                           "n_pred_points": int(len(p)),
-                           "global_scale": round(s, 4), **c}
+        out["interval"] = {"n_gt_points": int(len(g_all)),
+                           "n_pred_points": int(len(p_all)),
+                           "median_scale": round(s0, 4),
+                           "icp_scale": round(
+                               float(np.linalg.norm(T[:3, 0])), 4),
+                           "gt_pose_inv": bool(gt_pose_inv),
+                           "align": "icp", **c}
     else:
         out["interval"] = None
         out["interval_note"] = ("월드 점군 프레임 부족(GT pose/intrinsic·엔진 pose "
@@ -262,6 +298,64 @@ def pixel_points(depth: np.ndarray, K: np.ndarray, mask: np.ndarray) -> np.ndarr
 def _apply_pose(pts: np.ndarray, T: np.ndarray) -> np.ndarray:
     """(N,3) 점군에 4×4 cam2world 적용."""
     return pts @ T[:3, :3].T + T[:3, 3]
+
+
+def _nn_index(src: np.ndarray, dst: np.ndarray,
+              block: int = 512) -> np.ndarray:
+    """src 각 점의 dst 최근접 이웃 색인 — 블록 연산으로 축소."""
+    out = np.empty(len(src), dtype=np.int64)
+    for i in range(0, len(src), block):
+        chunk = src[i:i + block]
+        d2 = ((chunk[:, None, :] - dst[None, :, :]) ** 2).sum(axis=2)
+        out[i:i + len(chunk)] = d2.argmin(axis=1)
+    return out
+
+
+def icp_align(src: np.ndarray, dst: np.ndarray, s0: float,
+              iters: int = 6, trim: float = 0.8, sample: int = 8000,
+              seed: int = 0) -> np.ndarray:
+    """대응점 없는 두 점군의 전역 유사정렬 — 최근접 대응 Umeyama 반복(ICP).
+
+    단발 Umeyama(#49 최초 설계)는 1:1 대응점을 가정해 두 점군 크기가 다르면
+    성립하지 않는다(서버 4fbd57a 실측 크래시). 시드 정렬(스케일 s0·무게중심
+    평행) 후 매 반복 최근접 이웃 대응을 만들고 거리 상위 (1-trim) 를 잘라
+    외점을 완화한 뒤 Umeyama 로 갱신한다. 고정 반복·시드 → 결정론.
+    """
+    src = _subsample(src, sample, seed)
+    dst = _subsample(dst, sample, seed + 1)
+    T = np.eye(4)
+    T[:3, :3] *= s0
+    T[:3, 3] = dst.mean(axis=0) - s0 * src.mean(axis=0)
+    for _ in range(iters):
+        a = _apply_pose(src, T)
+        idx = _nn_index(a, dst)
+        d = np.linalg.norm(dst[idx] - a, axis=1)
+        keep = d <= np.quantile(d, trim)
+        T = umeyama(src[keep], dst[idx[keep]])
+    return T
+
+
+def umeyama(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """유사변환(스케일·회전·평행) src→dst 최소제곱 해 4×4 (Umeyama 1991).
+
+    1:1 대응점(같은 길이) 전제 — icp_align 의 내부 솔버로 쓰인다. 구간
+    Chamfer 의 엔진 세계원점·스케일 게이지 임의성을 제거하고, 남는 잔차를
+    관측 통합 오차로 읽는다. 반사 해는 det 보정으로 배제한다.
+    """
+    mu_s, mu_d = src.mean(axis=0), dst.mean(axis=0)
+    cs, cd = src - mu_s, dst - mu_d
+    cov = (cd.T @ cs) / len(src)
+    U, D, Vt = np.linalg.svd(cov)
+    S = np.eye(3)
+    if np.linalg.det(U) * np.linalg.det(Vt) < 0:
+        S[2, 2] = -1.0
+    R = U @ S @ Vt
+    var = float((cs ** 2).sum() / len(src))
+    s = float(np.trace(np.diag(D) @ S) / var) if var > 1e-12 else 1.0
+    T = np.eye(4)
+    T[:3, :3] = s * R
+    T[:3, 3] = mu_d - s * R @ mu_s
+    return T
 
 
 def chamfer(a: np.ndarray, b: np.ndarray, sample: int = 4000,
@@ -363,13 +457,26 @@ def load_engine_pose_intrinsic(tdir: Path) -> dict:
     """
     out: dict = {}
     for npz_p in sorted(tdir.glob("engine_pose_intrinsic*.npz")):
-        z = np.load(npz_p, allow_pickle=True)
-        intr = np.asarray(z["intrinsic"], dtype=np.float64)
-        intr = intr[0] if intr.ndim == 3 and intr.shape[0] > 1 and intr.shape[1:] == (3, 3) \
-            else (intr if intr.shape == (3, 3) else None)
-        poses = np.asarray(z["poses"], dtype=np.float64)
-        for stem, pose in zip([str(s) for s in z["stems"]], poses):
-            k = intr if intr is not None else None
+        with np.load(npz_p, allow_pickle=True) as z:  # Windows 파일 잠금 방지
+            intr = np.asarray(z["intrinsic"], dtype=np.float64)
+            while intr.ndim > 3:                      # 배치 축
+                intr = intr[0]
+            if intr.ndim == 3 and intr.shape[0] == 1:  # (1,3,3) 단일 프레임별
+                intr = intr[0]
+            poses = np.asarray(z["poses"], dtype=np.float64)
+            stems = [str(s) for s in z["stems"]]
+        # (3,3) 공유(endo3r 실측) · (N,3,3) 프레임별(vggt 규약) — 프레임별은
+        # stems 수와 일치할 때만 스텝별 K 로 매핑(불일치는 None 으로 기록).
+        shared = intr is not None and intr.ndim == 2 and intr.shape == (3, 3)
+        per_frame = (intr is not None and intr.ndim == 3
+                     and intr.shape[1:] == (3, 3) and intr.shape[0] == len(stems))
+        for i, (stem, pose) in enumerate(zip(stems, poses)):
+            if shared:
+                k = intr
+            elif per_frame:
+                k = intr[i]
+            else:
+                k = None
             out[stem] = (k, pose if pose.shape == (4, 4) else None)
     return out
 

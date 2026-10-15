@@ -10,7 +10,9 @@ provenance 를 seed_manifest.json 에 남긴다. s01(매핑 pickle 복사 + 로�
   ① config 차이 가드 — 소스 run 스냅샷과 신규 config 를 비교해 허용 경로
      (name/description/topology.colonmapper.localization.*/identity.
      thresholds.auto_merge) 외 차이가 있으면 거부. 입력이 바뀐 스테이지의
-     산출물을 조용히 재사용하는 사고를 원천 차단한다.
+     산출물을 조용히 재사용하는 사고를 원천 차단한다. 단 videos 는 '동일
+     항목의 순수 부분집합'(제거만·남은 항목 설정 불변)을 허용(#54 — 계층별
+     변형이 시드 대상 비디오를 줄여도 복사 산출물 입력은 불변).
   ② 경로 재작성 — 복사한 텍스트 산출물(.json/.jsonl/.csv/.md/.txt)의
      소스 run 경로(상대·절대)를 목적지 경로로 치환(emb_path·mask 경로 등).
   ③ state 표식 — 시드 스테이지는 done + seeded_from 으로 기록(요약·소요는
@@ -45,15 +47,26 @@ TEXT_SUFFIXES = {".json", ".jsonl", ".csv", ".md", ".txt"}
 # #41(SCI): selection.*(mode/budget — s03 부터 재실행)·geometry.*(엔진 교체
 # B2·청크)·eval.*(s06/s07 파라미터) — 시드 대상은 s00/s01/s02 로 한정해
 # 호출하는 것이 전제(--stages s00_frames,s01_topology,s02_lesion).
+# #54(시험 T1 베이스라인): videos 순수 부분집합(제거만·항목 불변) 허용.
+# #55(54 시딩 실패 대응): compute·embedding.endofm.batch 는 구스냅숏 작성
+# 이후 default.yaml 에 추가된 인프라 키('<absent>'→값 diff). compute 는
+# GPU/워커 풀(parallel.py), endofm.batch 는 추론 청크 크기 — #46 실측
+# 배치 1→256 임베딩 코사인 1.0(항목별 수치 불변). 모델 지정 경로
+# (embedding.endofm.ckpt 등)는 s02/s03 수치를 바꾸므로 거부 유지.
 ALLOWED_DIFF_PREFIXES = (
     ("name",),
     ("description",),
     ("topology", "colonmapper", "localization"),
     ("identity", "thresholds", "auto_merge"),
+    # #65 절제(기여1 항별 녹아웃): 가중치 0화는 s04 병합 점수에만 영향 —
+    # s00-s02 복사 산출물·s03/s07 수치는 무변경이므로 시드 가드 목적 유지.
+    ("identity", "weights"),
     ("selection",),
     ("geometry",),
     ("eval",),
     ("report",),
+    ("compute",),
+    ("embedding", "endofm", "batch"),
 )
 
 
@@ -77,6 +90,27 @@ def _allowed(path: tuple) -> bool:
     return any(path[:len(pre)] == pre for pre in ALLOWED_DIFF_PREFIXES)
 
 
+def _videos_subset_removal(src_cfg: dict, dst_cfg: dict) -> bool:
+    """videos 차이가 '동일 항목의 순수 부분집합'인지 — 제거만 허용.
+
+    계층별 변형(#54 시험 T1 베이스라인 등)처럼 시드 대상 비디오를 줄일 때,
+    남은 항목의 설정이 소스와 동일하면 복사 산출물의 입력은 하나도 바뀌지
+    않는다(가드 ①의 목적 유지). 항목 추가·내용 변경은 여전히 diff 로 거부.
+    """
+    sv, dv = src_cfg.get("videos"), dst_cfg.get("videos")
+    if not isinstance(sv, list) or not isinstance(dv, list) or not dv:
+        return False
+    smap: dict = {}
+    for v in sv:
+        if not isinstance(v, dict) or v.get("video_id") in smap:
+            return False
+        smap[v.get("video_id")] = _stringify(v)
+    return (len(dv) < len(sv)
+            and all(isinstance(v, dict)
+                    and smap.get(v.get("video_id")) == _stringify(v)
+                    for v in dv))
+
+
 def _rewrite_text(path: Path, subs: list[tuple[str, str]]) -> int:
     """텍스트 산출물 내 run 경로 치환 — 치환된 파일수만 반환(내용 불변 시 0)."""
     text = path.read_text(encoding="utf-8")
@@ -97,7 +131,11 @@ def seed(src: str | Path, config: str | Path, exp_id: str,
     cfg = load_config(config)
     # 스냅샷은 str 로 직렬화되고 load_config 는 Path 를 돌려주므로 동일 타입으로 정규화
     diffs = config_diff(_stringify(dict(src_run.cfg)), _stringify(dict(cfg)))
-    rejected = [d for d in diffs if not _allowed(d[0])]
+    # videos 순수 부분집합(제거만)은 복사 산출물 입력 불변 — diff 예외(#54)
+    videos_subset = _videos_subset_removal(src_run.cfg, cfg)
+    rejected = [d for d in diffs
+                if not _allowed(d[0])
+                and not (videos_subset and d[0] == ("videos",))]
     if rejected:
         pretty = "\n  ".join(
             f"{'.'.join(map(str, p))}: {a!r} → {b!r}" for p, a, b in rejected)
@@ -158,6 +196,12 @@ def seed(src: str | Path, config: str | Path, exp_id: str,
         "config": str(config), "diff": [{"path": list(p), "src": a, "dst": b}
                                         for p, a, b in diffs],
         "allowed_diff_prefixes": [list(p) for p in ALLOWED_DIFF_PREFIXES],
+        "videos_subset_removal": (
+            {"kept": [v["video_id"] for v in cfg["videos"]],
+             "removed": [v["video_id"] for v in src_run.cfg["videos"]
+                         if v["video_id"] not in
+                         {w["video_id"] for w in cfg["videos"]}]}
+            if videos_subset else None),
         "seeded_stages": list(stages), "copied": copied,
         "rewritten_files": n_rewritten, "graph_pkls": graph_pkls,
     }

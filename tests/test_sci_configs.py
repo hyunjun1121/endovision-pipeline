@@ -82,6 +82,33 @@ class TestSciConfigResolution(unittest.TestCase):
         self.assertEqual(dev["operator_prompts"], t1["operator_prompts"])
         self.assertEqual(dev["path"], t1["path"])
 
+    def test_test_variants_scope(self):
+        # #54: b1 은 T1 3족 순수 부분집합 — 남은 항목은 부모와 항목 단위로 동일.
+        # #58: b0 는 videos 오버라이드를 제거해 부모 11비디오 전체를 상속
+        # (realcolon T2 베이스라인 — 종료 청크 크래시는 #57 확증 후 어댑터
+        # _build_chunks 병합으로 해소). b0 run 의 s00/s01/s02 는 시드 복사분이라
+        # 11비디오가 이미 존재 — 스코프 확장에 재시딩 불필요.
+        parent = cfgmod.load_config("configs/sci_test.yaml")
+        pmap = {v["video_id"]: v for v in parent["videos"]}
+        for name, mode in (("sci_test_b0", "all"), ("sci_test_b1", "uniform")):
+            with self.subTest(variant=name):
+                cfg = cfgmod.load_config(f"configs/{name}.yaml")
+                ids = [v["video_id"] for v in cfg["videos"]]
+                self.assertEqual(cfg["selection"]["mode"], mode)
+                self.assertEqual(cfg["identity"]["thresholds"]["auto_merge"],
+                                 parent["identity"]["thresholds"]["auto_merge"],
+                                 "시험 동결 임계 불변")
+                for v in cfg["videos"]:
+                    self.assertEqual(v, pmap[v["video_id"]],
+                                     f"{name} videos[{v['video_id']}] 부모와 불일치")
+                if name == "sci_test_b1":
+                    self.assertEqual(
+                        ids, ["c3vdv2-sigmoid", "c3vdv2-transverse", "c3vdv2-rectum"],
+                        "b1 은 T1 3족만")
+                else:
+                    self.assertEqual(ids, list(pmap),
+                                     "b0 는 부모 11비디오 전체 상속(#58)")
+
     def test_sci_test_prompts_filled(self):
         cfg = cfgmod.load_config("configs/sci_test.yaml")
         by_id = {v["video_id"]: v for v in cfg["videos"]}

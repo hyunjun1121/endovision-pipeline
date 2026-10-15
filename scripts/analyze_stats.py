@@ -139,6 +139,27 @@ def holm(pvals: list[float]) -> list[float]:
     return adj
 
 
+def describe(values: list[float]) -> dict:
+    """§4.8 소표본 보고 — 평균±표준편차 + leave-one-out 평균 범위.
+
+    사전등록("시퀀스 수 부족 시 leave-one-out 평균±편차")의 기계 판독형:
+    loo_range = 각 비디오를 하나씩 빼고 계산한 평균의 (최소, 최대) —
+    n=3 에서 어느 한 비디오가 결과를 지배하는지 즉시 드러낸다.
+    """
+    import numpy as np
+    vals = [float(v) for v in values]
+    if not vals:
+        return {"n": 0, "mean": None, "sd": None, "loo_range": None}
+    loo = sorted(sum(vals[:i] + vals[i + 1:]) / (len(vals) - 1)
+                 for i in range(len(vals))) if len(vals) > 1 else None
+    # sd 는 모집단 표준편차(ddof=0) — paper_fig_data rmse_agg.dev(5.88) 와
+    # 동일 관례(사전등록 보고 일관성 우선).
+    return {"n": len(vals),
+            "mean": round(float(np.mean(vals)), 4),
+            "sd": round(float(np.std(vals)), 4),
+            "loo_range": (round(loo[0], 4), round(loo[-1], 4)) if loo else None}
+
+
 def analyze(pairs: list[tuple[str, str, str]], metric: str) -> dict:
     """pairs: [(a_label, a_run, b_label, b_run)] 형태 아님 — (label, run) 쌍들에서
     첫 번째가 제안, 나머지와 각각 비교한다."""
@@ -161,6 +182,9 @@ def analyze(pairs: list[tuple[str, str, str]], metric: str) -> dict:
             "delta_mean": round(float(np.mean(deltas)), 4),
             "delta_median": round(float(np.median(deltas)), 4),
             "proposal_better_videos": int(sum(d < 0 for d in deltas)),
+            # §4.8 소표본 보고(n<5 로 검정 생략 시 본 필드가 주 보고)
+            "proposal_desc": describe([runs[proposal][v] for v in shared]),
+            "baseline_desc": describe([runs[label][v] for v in shared]),
             **res,
         })
     tested = [t for t in tests if t.get("p_value") is not None]
